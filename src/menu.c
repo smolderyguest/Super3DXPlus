@@ -2385,7 +2385,7 @@ static void optl_arrow(float tx, float y, float s, int dir, float a, float k) {
 static int option_rows(menu_state *m, orow r[16]) {
   int n = 0;
   r[n++] = (orow){ "GAMEPLAY", "THE TIME LIMIT, THE MILEAGE SCREEN, THE CAMERA AND THE ROTARY BUZZER", OK_PAGE, NULL, MENU_PAGE_GAMEPLAY };
-  r[n++] = (orow){ "DISPLAY", "THE WINDOW, THE ASPECT RATIO, THE FRAME RATE AND THE BLACK LEVEL", OK_PAGE, NULL, MENU_PAGE_DISPLAY };
+  r[n++] = (orow){ "DISPLAY", "WINDOW, ASPECT RATIO, FRAME RATE, DISPLAY SYNC AND BLACK LEVEL", OK_PAGE, NULL, MENU_PAGE_DISPLAY };
   r[n++] = (orow){ "GRAPHICS", "TEXTURES, DRAW DISTANCE, REFLECTIONS, LIGHT TRAILS AND THE 3D'S QUALITY", OK_PAGE, NULL, MENU_PAGE_GRAPHICS };
   r[n++] = (orow){ "VIBRATION", "CONTROLLER RUMBLE: WALL HITS, EXPANSION JOINTS AND TIRE SLIP", OK_RUMBLE, NULL };
   r[n++] = (orow){ "NETWORK OPTIONS", "TOOLS FOR FIXING VERSUS CONNECTION PROBLEMS", OK_NET, NULL };
@@ -2406,10 +2406,17 @@ static int page_rows(menu_state *m, int page, orow r[16]) {
     r[n++] = (orow){ "BACK MIRROR", "THE MIRROR SHOWN IN BUMPER CAMERA", OK_SWITCH, &m->bm_on };
     r[n++] = (orow){ "ROTARY BUZZER", "THE TONE THE MAZDA ROTARY CARS SOUND AT THE REV LIMIT, AS IN THE ARCADE", OK_SWITCH, &m->rev_tone_on };
   } else if (page == MENU_PAGE_DISPLAY) {
+    static const char *const API[MENU_PC_APIS] = { "VULKAN", "D3D11", "OPENGL" };
+    static const char *const VSYNC[MENU_PC_VSYNCS] = { "OFF", "ON" };
     if (m->win_row) r[n++] = (orow){ "WINDOW MODE", "WINDOWED OR FULLSCREEN (F11 OR ALT+ENTER ANYTIME)", OK_WIN, &m->fullscreen };
     if (m->aspect_row) r[n++] = (orow){ "ASPECT RATIO", "FREE FILLS THE SCREEN (A WIDER ONE SEES MORE AT THE SIDES). 4:3 IS THE ARCADE'S PICTURE,\n16:9 A WIDESCREEN'S: BLACK BARS FILL THE REST", OK_STEP, &m->aspect, MENU_ASPECTS - 1, ASPECT_NAME };
     if (m->res_row) r[n++] = (orow){ "RESOLUTION", "TAKES EFFECT AT THE NEXT START", OK_RES, &m->hires };
-    r[n++] = (orow){ "SMOOTH MOTION", "UNCAPS THE FRAME RATE TO THE SCREEN'S: EVEN MOTION ON 90/120/144 HZ SCREENS AND IN\nVERSUS. ADDS ONE FRAME OF DELAY", OK_SWITCH, &m->smooth_on }; /* (issue 57: looked for as "uncap") */
+    if (m->pc_row) {
+      r[n++] = (orow){ "GRAPHICS API", "VULKAN (ANGLE) IS THE SMOOTHEST. D3D11 (ANGLE) OR OPENGL (THE CARD'S OWN DRIVER)\nIF IT DOES NOT START OR STUTTERS. TAKES EFFECT AT THE NEXT START", OK_STEP, &m->pc_api, MENU_PC_APIS - 1, API };
+      r[n++] = (orow){ "V-SYNC", "SYNCHRONIZES PRESENTED FRAMES WITH THE DISPLAY TO PREVENT TEARING", OK_STEP, &m->pc_vsync, MENU_PC_VSYNCS - 1, VSYNC };
+      r[n++] = (orow){ "LOW LATENCY", "WAITS FOR THE GPU AFTER EACH FRAME TO REDUCE QUEUED FRAMES; MAY LOWER PERFORMANCE", OK_SWITCH, &m->pc_low_latency };
+    }
+    r[n++] = (orow){ "MOTION INTERPOLATION", "INTERPOLATES CAR MOTION BETWEEN THE GAME'S 60 HZ UPDATES ON HIGH-REFRESH DISPLAYS AND IN VERSUS.\nADDS ONE FRAME OF INPUT DELAY", OK_SWITCH, &m->smooth_on };
     if (m->fps_row) r[n++] = (orow){ "60 FPS LOCK", "ASKS FOR A 60 HZ SCREEN. HELPS ON 90/120 HZ PHONES THAT DROP TO 45 (ANDROID 11+)", OK_SWITCH, &m->lock60 };
     if (m->win_row) r[n++] = (orow){ "BLACK LEVEL", "ADJUST THE PICTURE IF IT LOOKS WASHED OUT", OK_DISPLAY, NULL };
   } else {
@@ -2429,19 +2436,13 @@ static int page_rows(menu_state *m, int page, orow r[16]) {
 }
 static int graphics_rows(menu_state *m, orow r[16]) { return page_rows(m, m->opt_page, r); } /* (the page open) */
 
-static int debug_rows(menu_state *m, orow r[8]) {
+static int debug_rows(menu_state *m, orow r[10]) {
   r[0] = (orow){ "INPUT READOUT", "THE STEERING, GAS AND BRAKE BARS AND THE RAW AXES WHILE DRIVING", OK_SWITCH, &m->readout_on };
   r[1] = (orow){ "FPS COUNTER", "THE FRAME RATE AT THE TOP OF THE RACE (THE TOUCH HUD ALWAYS HAS ITS OWN)", OK_SWITCH, &m->fps_on };
   r[2] = (orow){ "PHYSICS PANEL", "THE CAR'S SLIP, GRIP IN USE AND G FORCES OVER THE RACE (F4 ON A KEYBOARD)", OK_SWITCH, &m->phys_on };
   int n = 3;
   if (m->loader_row) r[n++] = (orow){ "BACKGROUND LOADING", "ON LOADS CARS AND TRACKS WHILE YOU BROWSE: SMOOTHER RACES, A SLOWER FIRST LOAD.\nOFF LOADS IN THE MENU FRAMES' SPARE TIME. TAKES EFFECT AT THE NEXT START", OK_SWITCH, &m->loader_on };
-  if (m->pc_row) { /* (the Windows player's: how the picture gets to the screen, for a PC whose screen stutters) */
-    static const char *const API[MENU_PC_APIS] = { "VULKAN", "D3D11", "OPENGL" };
-    static const char *const PACE[MENU_PC_PACES] = { "AUTO", "HOLD", "GPU WAIT", "VRR CAP" };
-    r[n++] = (orow){ "GRAPHICS API", "VULKAN (ANGLE) IS THE SMOOTHEST. D3D11 (ANGLE) OR OPENGL (THE CARD'S OWN DRIVER)\nIF IT DOES NOT START OR STUTTERS. TAKES EFFECT AT THE NEXT START", OK_STEP, &m->pc_api, MENU_PC_APIS - 1, API };
-    r[n++] = (orow){ "FRAME PACING", "AUTO: THE SCREEN PACES THE GAME. HOLD: THE GAME'S OWN CLOCK TOO. GPU WAIT: LESS DELAY,\nMORE STUTTER RISK. VRR CAP: A FEW FPS UNDER THE REFRESH, FOR G-SYNC / FREESYNC", OK_STEP, &m->pc_pace, MENU_PC_PACES - 1, PACE };
-    r[n++] = (orow){ "FRAME TIMING LOG", "WRITES EACH SLOW FRAME AND A SUMMARY EVERY 600 FRAMES TO LOG.TXT (FOR A STUTTER REPORT)", OK_SWITCH, &m->pc_log };
-  }
+  if (m->pc_row) r[n++] = (orow){ "FRAME-TIME LOG", "WRITES SLOW FRAME-TIME SAMPLES AND A SUMMARY EVERY 600 FRAMES TO LOG.TXT", OK_SWITCH, &m->pc_log };
   return n;
 }
 
@@ -2861,7 +2862,7 @@ static void hudopt_step(menu_state *m, const menu_in *in) {
     option_back_to(m, OK_SUB);
     return;
   }
-  orow r[8];
+  orow r[10];
   int n = debug_rows(m, r);
   optl_step(m, r, n, &m->hud_row, in);
 }
@@ -2886,7 +2887,7 @@ static void draw_hudopt(const menu_state *m, int clock, int bars, float screen_w
   hud_ui_begin(screen_w, screen_h);
   if (!tb) hud_ui_text("DEBUG OPTIONS", 24.0f * k, 40.0f * k, 4.0f, 1, 1, 1, 1);
   hud_ui_end();
-  orow r[8];
+  orow r[10];
   int n = debug_rows((menu_state *)m, r);
   draw_optlist(m, r, n, m->hud_row, OPTL_DY_DEBUG, screen_w, screen_h);
 }
@@ -8005,7 +8006,7 @@ void menu_init(menu_state *m) {
   m->mip = 2;
   /* (the SSAO off: its 20 ms on the Mi 6 cost the 60 fps) */
   m->hd_tex = 1, m->bloom_on = 0, m->ssao_on = 0, m->wet_on = 0, m->paint_on = 1, m->aa4 = 0, m->aa_mode = 1, m->rscale = 6, m->loader_on = 1;
-  m->pc_api = MENU_PC_API_VULKAN, m->pc_pace = MENU_PC_PACE_AUTO, m->pc_log = 0;
+  m->pc_api = MENU_PC_API_VULKAN, m->pc_vsync = MENU_PC_VSYNC_ON, m->pc_low_latency = 0, m->pc_log = 0;
   m->garage_changed = 0;
   m->game = MENU_GAME_TA;
   m->story_sel = -1;
@@ -11594,7 +11595,7 @@ static int menu_pointer(const menu_state *m, menu_in *in) {
     return 1;
   }
   if (m->screen == MENU_HUDOPT) { /* a row, and a chip on it */
-    orow r[8];
+    orow r[10];
     optl_pointer(m, in, r, debug_rows((menu_state *)m, r), OPTL_DY_DEBUG);
     return 1;
   }

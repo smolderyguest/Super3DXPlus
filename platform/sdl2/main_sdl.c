@@ -71,7 +71,7 @@ static struct {
 /* Vulkan's crash check (issue 80). Some NVIDIA drivers (621.01, 621.24, on PCs with two GPUs) crash inside nvoglv64.dll while ANGLE over Vulkan makes
  * the window or rebuilds it for fullscreen: the game is gone before it can fall back. Each of those moments on Vulkan first writes save/vulkan-check.txt
  * (what it was doing), and 3 s of frames after it remove it. Found at the next start, the last one died there: this start is ANGLE over Direct3D 11,
- * as 1.0.0 was, and the GRAPHICS API is set to D3D11 (DEBUG OPTIONS: VULKAN tries it again). */
+ * as 1.0.0 was, and the GRAPHICS API is set to D3D11 (OPTIONS > DISPLAY: VULKAN tries it again). */
 static int vk_on;                   /* this start is on ANGLE over Vulkan (angle_backend) */
 static int vk_fell_back;            /* the last start on Vulkan died: this one is on Direct3D 11, the option is set so after app_init */
 static volatile int vk_guard_frames; /* frames left until vulkan-check.txt goes */
@@ -694,7 +694,7 @@ static int game(void *arg) {
   app_loader_row(1); /* (BACKGROUND LOADING: the Mac is arm64 too, outside the block below) */
 #endif
 #if defined(_WIN32) && !defined(WMMT_NO_AUTO_ANGLE)
-  app_pc_row(1); /* (the debug options' GRAPHICS API, FRAME PACING and FRAME TIMING LOG) */
+  app_pc_row(1); /* (the display's PC graphics controls and Debug Options' frame-time log) */
 #endif
 #if (!defined(__aarch64__) && !defined(__arm__)) || defined(WMMT_MACOS)
   if (!CRT.on) app_window_row(1); /* the game options get a WINDOW MODE row (the Pi's kiosk has no windows) */
@@ -831,39 +831,35 @@ static int game(void *arg) {
     int smooth = app_smooth(); /* (a race drawn with smooth motion: a frame every refresh of the display, not 60 a second) */
     static int slow_now = -1;
     const int slow = fast_menus && !smooth && app_unsmooth_race(); /* (a race of the 60 Hz game on ANGLE at 120 Hz: the interval the screen needs for it, 37 fps and all, as the option asks) */
-    /* FRAME PACING (the Windows player's DEBUG OPTIONS; MENU_PC_PACE_AUTO elsewhere): applied at once. VRR CAP runs with no vsync, held a few frames a
-     * second under the refresh (116 at 120 Hz), where a G-Sync / FreeSync screen refreshes with each frame */
-    const int pace = app_pc_pace();
-    static int pace_now = -1;
-    const double cap_hz = (double)(int)(refresh_hz * 0.97);
-    if (smooth != smooth_now || slow != slow_now || pace != pace_now) {
-      smooth_now = smooth, slow_now = slow, pace_now = pace;
-      const int want = smooth ? 1 : slow ? interval_orig : interval, no_vsync = fake_hz || pace == MENU_PC_PACE_VRR_CAP;
+    const int vsync = app_pc_vsync(), low_latency = app_pc_low_latency();
+    static int vsync_now = -1;
+    const double target_hz = smooth || (fast_menus && !slow) ? refresh_hz : 60.0;
+    const double step = 1.0 / target_hz;
+    if (smooth != smooth_now || slow != slow_now || vsync != vsync_now) {
+      smooth_now = smooth, slow_now = slow, vsync_now = vsync;
+      const int want = smooth ? 1 : slow ? interval_orig : interval;
+      int no_vsync = fake_hz || vsync == MENU_PC_VSYNC_OFF;
       SDL_GL_SetSwapInterval(no_vsync ? 0 : want);
-      fprintf(stderr, "smooth motion %s: swap interval %d (frame pacing %s)\n", smooth ? "on" : "off", no_vsync ? 0 : want,
-              pace == MENU_PC_PACE_HOLD ? "HOLD" : pace == MENU_PC_PACE_GPU_WAIT ? "GPU WAIT" : pace == MENU_PC_PACE_VRR_CAP ? "VRR CAP" : "AUTO");
+      fprintf(stderr, "smooth motion %s: swap interval %d (V-Sync %s)\n",
+              smooth ? "on" : "off", no_vsync ? 0 : want, vsync == MENU_PC_VSYNC_ON ? "on" : "off");
     }
-    const double step = pace == MENU_PC_PACE_VRR_CAP ? (smooth || (fast_menus && !slow) ? 1.0 / cap_hz : 1.0 / 60.0) : smooth || (fast_menus && !slow) ? 1.0 / refresh_hz : 1.0 / 60.0;
     double p0 = now_s();
     SDL_GL_SwapWindow(P.win);
     vk_guard_frame();
     {
       static int finish = -1;
       if (finish < 0) finish = getenv("MT3DX_FINISH") ? atoi(getenv("MT3DX_FINISH")) : 0;
-      if ((smooth && finish) || pace == MENU_PC_PACE_GPU_WAIT) glFinish(); /* (GPU WAIT, and the test: wait for the swap to be done, so no frames queue up behind it) */
+      if ((smooth && finish) || low_latency) glFinish(); /* (LOW LATENCY, and the test: wait for the swap to be done, so no frames queue up behind it) */
     }
     const double t_swap1 = now_s();
     app_frame_done((t_swap1 - p0) * 1000.0);
-    /* The swap interval is only a request: Mesa on WSLg ignores it and the game ran at several hundred frames a
-     * second, flooding the display path. The game's clock is 60 Hz, so hold it there if the swap did not. */
+    /* The swap interval is only a request: use a software hold at the target rate if the swap did not pace it. */
     {
       static double due, swap_avg;
       double t = now_s();
-      /* Only when the swap does not wait itself (AUTO and GPU WAIT; HOLD and VRR CAP hold always). A swap that waits for the screen paces the game at the
-       * screen's own rate, and a hold at the rate the system reports fought it: a 120 Hz screen a hair faster than 120.000 drifted against the hold, and
-       * while the hold's deadline sat near a refresh frames missed it, a frame in 12 shown for two refreshes, for seconds at a time. */
+      /* If the swap is already waiting close to the target frame time, it provides the cap; otherwise use the software deadline. */
       swap_avg += ((t_swap1 - p0) - swap_avg) * 0.05;
-      if (swap_avg > step * 0.25 && pace != MENU_PC_PACE_HOLD && pace != MENU_PC_PACE_VRR_CAP) {
+      if (swap_avg > step * 0.75) {
         due = 0;
       } else {
         /* (far behind: from now on, with no wait now. A display a little under 60 Hz, the Pi's 59.92 Hz composite, falls 0.1 s behind every 79 s, and
@@ -874,13 +870,13 @@ static int game(void *arg) {
         while (now_s() < due) {}
       }
     }
-    { /* the FRAME TIMING LOG (DEBUG OPTIONS: a frame over one and a half of its steps; MT3DX_HITCH=<ms> for another limit): a frame that took longer, and
+    { /* the FRAME-TIME LOG (DEBUG OPTIONS: a frame over one and a half of its steps; MT3DX_HITCH=<ms> for another limit): a frame that took longer, and
        * where the time went (the work before the app's frame, the frame, the swap, the hold), and a summary every 600 frames */
       static double limit_env = -1;
       static int log_was;
       if (limit_env < 0) limit_env = getenv("MT3DX_HITCH") ? atof(getenv("MT3DX_HITCH")) * 1e-3 : 0;
       const int log_on = limit_env > 0 || app_pc_log();
-      if (log_on != log_was) fprintf(stderr, "frame timing log %s\n", log_on ? "on" : "off"), log_was = log_on;
+      if (log_on != log_was) fprintf(stderr, "frame-time log %s\n", log_on ? "on" : "off"), log_was = log_on;
       const double limit = limit_env > 0 ? limit_env : log_on ? step * 1.5 : 0;
       double t_end = now_s();
       static int flog = -1, fcount;
@@ -1212,7 +1208,7 @@ static int angle_wanted(void) {
   return ok;
 }
 
-/* ANGLE's backend (GRAPHICS API, DEBUG OPTIONS): Vulkan or Direct3D 11, through ANGLE_DEFAULT_PLATFORM, which ANGLE reads when the window's EGL display
+/* ANGLE's backend (GRAPHICS API, OPTIONS > DISPLAY): Vulkan or Direct3D 11, through ANGLE_DEFAULT_PLATFORM, which ANGLE reads when the window's EGL display
  * is made. Over Direct3D 11 a race at 120 Hz now and then took two refreshes to show a frame, a frame in 12 for seconds at a time (35-47 a race on an
  * RTX 4090, a stutter); over Vulkan 5, and the stutter was gone. */
 static char angle_platform[16];
@@ -1274,7 +1270,7 @@ static void angle_backend(int api) {
     angle_platform_set("d3d11");
     vk_fell_back = 1;
     fprintf(stderr, "GRAPHICS API: the last start on Vulkan closed during %s (the graphics driver stopped the game): ANGLE over Direct3D 11 from now on "
-                    "(DEBUG OPTIONS > GRAPHICS API: VULKAN tries it again; a newer graphics driver may fix it)\n", what);
+                    "(OPTIONS > DISPLAY > GRAPHICS API: VULKAN tries it again; a newer graphics driver may fix it)\n", what);
   } else if (api == MENU_PC_API_D3D11) {
     angle_platform_set("d3d11");
     fprintf(stderr, "GRAPHICS API: D3D11 (ANGLE over Direct3D 11)\n");
@@ -1454,11 +1450,11 @@ int main(int argc, char **argv) {
   /* (Windows: the window stays hidden until the graphics card is known: an AMD one goes to ANGLE, which means starting again) */
   int check_amd = 0; /* (no longer set: every card starts on ANGLE unless the GRAPHICS API says OPENGL; the AMD restart below stays for --native-gl's sake) */
 #if defined(_WIN32) && !defined(WMMT_NO_AUTO_ANGLE)
-  /* The GRAPHICS API (DEBUG OPTIONS): ANGLE (over Vulkan, or Direct3D 11) wherever its libEGL.dll is beside the program, or the driver's own OpenGL ES.
+  /* The GRAPHICS API (OPTIONS > DISPLAY): ANGLE (over Vulkan, or Direct3D 11) wherever its libEGL.dll is beside the program, or the driver's own OpenGL ES.
    * Before, ANGLE was only for AMD cards (their OpenGL ES drew stale frames, issue 33, and lifted the blacks, issue 15) and screens of 90 Hz or more
    * (the NVIDIA driver's frame queue hitched every 3 s in smooth motion). --angle, --native-gl, MT3DX_NATIVE_GL and a native-gl.txt still decide first. */
   {
-    int pc[3];
+    int pc[4];
     app_pc_pref(P.save_dir, pc);
     if (!P.angle && !P.native_gl && !getenv("MT3DX_NATIVE_GL") && !getenv("MT3DX_NOGL") && angle_wanted()) {
       if (pc[0] == MENU_PC_API_OPENGL) P.native_gl = 1, fprintf(stderr, "GRAPHICS API: OPENGL (the driver's own OpenGL ES)\n");

@@ -5,13 +5,11 @@
 #ifndef MENU_H
 #define MENU_H
 
-/* the Windows player's GRAPHICS API (DEBUG OPTIONS): ANGLE over Vulkan (Direct3D 11 where Vulkan does not start), ANGLE over Direct3D 11, the driver's own
- * OpenGL ES; and its FRAME PACING: the hold only where the swap does not wait for the screen, the hold always, a wait for the GPU after each swap, a cap
- * a few frames under the refresh with no vsync (a G-Sync / FreeSync screen) */
+/* the Windows player's display graphics options */
 enum { MENU_PC_API_VULKAN, MENU_PC_API_D3D11, MENU_PC_API_OPENGL, MENU_PC_APIS };
+enum { MENU_PC_VSYNC_OFF, MENU_PC_VSYNC_ON, MENU_PC_VSYNCS };
 enum { MENU_ASPECT_FREE, MENU_ASPECT_4_3, MENU_ASPECT_16_9, MENU_ASPECTS }; /* (ASPECT RATIO) */
 enum { MENU_PAGE_GAMEPLAY, MENU_PAGE_DISPLAY, MENU_PAGE_GRAPHICS, MENU_PAGES }; /* (the game options' pages, one screen: MENU_GRAPHICS) */
-enum { MENU_PC_PACE_AUTO, MENU_PC_PACE_HOLD, MENU_PC_PACE_GPU_WAIT, MENU_PC_PACE_VRR_CAP, MENU_PC_PACES };
 
 #define MENU_VS_PLAYERS 4
 #define MENU_VS_FOUND 4
@@ -236,9 +234,8 @@ typedef struct {
    * the next start) */
   int ctl_touch; /* the last input was a touch (menu_touch) and not a pad or key (menu_action): the CONTROLS screen shows the touch controls */
   int loader_row, loader_on; /* the macOS player's BACKGROUND LOADING row (loader_row, app_loader_row) and the switch (saved; read by main_sdl.c at the start) */
-  /* the Windows player's debug rows (pc_row, app_pc_row): GRAPHICS API (MENU_PC_API_*, from the next start), FRAME PACING (MENU_PC_PACE_*) and the
-   * FRAME TIMING LOG switch (saved on the option file's "pcgfx" line; read by main_sdl.c at the start, app_pc_pref) */
-  int pc_row, pc_api, pc_pace, pc_log;
+  /* the Windows player's DISPLAY rows (GRAPHICS API, V-SYNC, LOW LATENCY) and DEBUG OPTIONS' FRAME-TIME LOG */
+  int pc_row, pc_api, pc_vsync, pc_low_latency, pc_log;
   int center_tach; /* the touch controls' CENTER TACH (saved, off by default: hud.h center_tach, issue 63) */
   int trail_on; /* TAIL LIGHT TRAILS (GRAPHICS, saved, on by default: the arcade's CTailLampTrail, trail.c) */
   int view_far; /* DRAW DISTANCE's step (MENU_FAR_K) */

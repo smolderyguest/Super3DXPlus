@@ -1384,21 +1384,41 @@ int app_loader_pref(const char *dir) {
   return on;
 }
 
-/* the Windows player's GRAPHICS API, FRAME PACING and FRAME TIMING LOG, read before the game starts: dir/option's "pcgfx" line, the defaults
- * (Vulkan, auto, off) if there is none */
-void app_pc_pref(const char *dir, int out[3]) {
+/* Convert the legacy bundled and transitional frame-limit formats to the current
+ * GRAPHICS API, V-Sync, low-latency and frame-time log settings. */
+static void pc_pref_unpack(const int v[5], int count, int out[4]) {
+  out[0] = v[0] >= 0 && v[0] < MENU_PC_APIS ? v[0] : MENU_PC_API_VULKAN;
+  out[1] = MENU_PC_VSYNC_ON;
+  out[2] = 0;
+  out[3] = 0;
+  if (count == 4) {
+    out[1] = v[1] >= 0 && v[1] < MENU_PC_VSYNCS ? v[1] : MENU_PC_VSYNC_ON;
+    out[2] = v[2] != 0;
+    out[3] = v[3] != 0;
+  } else if (count == 5) {
+    out[1] = v[1] >= 0 && v[1] < MENU_PC_VSYNCS ? v[1] : MENU_PC_VSYNC_ON;
+    out[2] = v[3] != 0;
+    out[3] = v[4] != 0;
+  } else if (count == 3) {
+    /* Legacy modes: AUTO, HOLD, GPU WAIT, VRR CAP; the last value was the log switch. */
+    out[1] = v[1] == 3 ? MENU_PC_VSYNC_OFF : MENU_PC_VSYNC_ON;
+    out[2] = v[1] == 2;
+    out[3] = v[2] != 0;
+  }
+}
+
+/* the Windows player's graphics options, read before the game starts from dir/option */
+void app_pc_pref(const char *dir, int out[4]) {
   char path[1100], line[512];
-  out[0] = MENU_PC_API_VULKAN, out[1] = MENU_PC_PACE_AUTO, out[2] = 0;
+  const int defaults[4] = { MENU_PC_API_VULKAN, MENU_PC_VSYNC_ON, 0, 0 };
+  memcpy(out, defaults, sizeof defaults);
   snprintf(path, sizeof path, "%s/option", dir);
   FILE *f = fopen(path, "r");
   if (!f) return;
   while (fgets(line, sizeof line, f)) {
-    int v[3];
-    if (sscanf(line, "pcgfx %d %d %d", &v[0], &v[1], &v[2]) == 3) {
-      out[0] = v[0] >= 0 && v[0] < MENU_PC_APIS ? v[0] : MENU_PC_API_VULKAN;
-      out[1] = v[1] >= 0 && v[1] < MENU_PC_PACES ? v[1] : MENU_PC_PACE_AUTO;
-      out[2] = v[2] != 0;
-    }
+    int v[5];
+    int count = sscanf(line, "pcgfx %d %d %d %d %d", &v[0], &v[1], &v[2], &v[3], &v[4]);
+    if (count == 3 || count == 4 || count == 5) pc_pref_unpack(v, count, out);
   }
   fclose(f);
 }
@@ -1525,11 +1545,14 @@ static int options_load(void) {
   int g2[2] = { -1, 6 }; /* (ANTI-ALIASING's three steps and the RESOLUTION SCALE's, after it: a file from before has the 2X / 4X the option line says, and the full size) */
   int have_g2 = n >= 3 && fscanf(f, " gfx2 %d %d", &g2[0], &g2[1]) == 2;
   if (n >= 3 && fscanf(f, " loader %d", &ld) == 1) G.menu.loader_on = ld != 0;
-  int pc[3]; /* (the Windows player's GRAPHICS API, FRAME PACING and FRAME TIMING LOG, after it: a file from before has the defaults) */
-  if (n >= 3 && fscanf(f, " pcgfx %d %d %d", &pc[0], &pc[1], &pc[2]) == 3) {
-    G.menu.pc_api = pc[0] >= 0 && pc[0] < MENU_PC_APIS ? pc[0] : MENU_PC_API_VULKAN;
-    G.menu.pc_pace = pc[1] >= 0 && pc[1] < MENU_PC_PACES ? pc[1] : MENU_PC_PACE_AUTO;
-    G.menu.pc_log = pc[2] != 0;
+  int pc[5]; /* (the Windows player's graphics options; pcgfx also accepts old three- and five-value formats) */
+  if (n >= 3) {
+    int count = fscanf(f, " pcgfx %d %d %d %d %d", &pc[0], &pc[1], &pc[2], &pc[3], &pc[4]);
+    if (count == 3 || count == 4 || count == 5) {
+      int pref[4];
+      pc_pref_unpack(pc, count, pref);
+      G.menu.pc_api = pref[0], G.menu.pc_vsync = pref[1], G.menu.pc_low_latency = pref[2], G.menu.pc_log = pref[3];
+    }
   }
   int tl = 1; /* (TIME LIMIT, after it: on unless the file says off) */
   if (n >= 3 && fscanf(f, " timer %d", &tl) == 1) G.menu.timer_on = tl != 0;
@@ -1567,8 +1590,8 @@ static int options_load(void) {
 }
 
 static void options_save(void) {
-  static int last[96] = { -1 };
-  int now[96] = { G.menu.gyro, G.menu.gyro_sens, G.menu.over_on, G.menu.sharp_on, G.menu.pedal_slide, G.menu.ao_on,
+  static int last[97] = { -1 };
+  int now[97] = { G.menu.gyro, G.menu.gyro_sens, G.menu.over_on, G.menu.sharp_on, G.menu.pedal_slide, G.menu.ao_on,
                   G.menu.bm_on, G.menu.hd_tex, G.menu.bloom_on, G.menu.ssao_on, G.menu.wet_on, G.menu.paint_on,
                   G.menu.aa4, G.menu.hires };
   for (int g = 0; g < 3; ++g)
@@ -1591,7 +1614,7 @@ static void options_save(void) {
     now[72 + (g - 3) * 3] = G.menu.key_k[g], now[73 + (g - 3) * 3] = G.menu.key_dx[g], now[74 + (g - 3) * 3] = G.menu.key_dy[g];
   now[78] = G.menu.lock60, now[79] = G.menu.smooth_on, now[80] = G.menu.key_alpha;
   now[81] = G.menu.aa_mode, now[82] = G.menu.rscale, now[83] = G.menu.loader_on;
-  now[84] = G.menu.pc_api, now[85] = G.menu.pc_pace, now[86] = G.menu.pc_log;
+  now[84] = G.menu.pc_api, now[85] = G.menu.pc_vsync;
   now[87] = G.menu.timer_on;
   now[88] = G.menu.aniso;
   now[89] = G.menu.rev_tone_on;
@@ -1601,6 +1624,8 @@ static void options_save(void) {
   now[93] = G.menu.aspect;
   now[94] = G.menu.vol[6];
   now[95] = G.menu.vol[7];
+  now[96] = G.menu.pc_log;
+  now[86] = G.menu.pc_low_latency;
   now[12] = G.menu.aa_mode == 2; /* (the option line's 4X, as it was) */
   if (G.options_global && !memcmp(now, last, sizeof now)) return;
   char path[1100];
@@ -1639,7 +1664,7 @@ static void options_save(void) {
   fprintf(f, "touchalpha %d\n", now[80]);
   fprintf(f, "gfx2 %d %d\n", now[81], now[82]);
   fprintf(f, "loader %d\n", now[83]);
-  fprintf(f, "pcgfx %d %d %d\n", now[84], now[85], now[86]);
+  fprintf(f, "pcgfx %d %d %d %d\n", now[84], now[85], now[86], now[96]);
   fprintf(f, "timer %d\n", now[87]);
   fprintf(f, "aniso %d\n", now[88]);
   fprintf(f, "rotary %d\n", now[89]);
@@ -2370,7 +2395,8 @@ void app_pc_api_set(int api) { /* (the player's fallback after a crash on Vulkan
   G.menu.pc_api = api;
   options_save();
 }
-int app_pc_pace(void) { return G.menu.pc_pace; }
+int app_pc_vsync(void) { return G.menu.pc_vsync; }
+int app_pc_low_latency(void) { return G.menu.pc_low_latency; }
 int app_pc_log(void) { return G.menu.pc_log; }
 void app_firewall_row(int on) { G.menu.fw_row = on != 0; }
 void app_frame_lock_row(int on) { G.menu.fps_row = on != 0; }
@@ -5728,7 +5754,7 @@ static int want_smooth(void) {
   static int env = -2;
   if (env == -2) env = getenv("MT3DX_INTERP") ? atoi(getenv("MT3DX_INTERP")) : -1;
   if (env >= 0) return env;
-  if (!G.menu.smooth_on) return 0; /* (GAME OPTIONS > GRAPHICS > SMOOTH MOTION off: the arcade's own 60 Hz game, whatever the screen and the player) */
+  if (!G.menu.smooth_on) return 0; /* (OPTIONS > DISPLAY > MOTION INTERPOLATION off: the arcade's own 60 Hz game, whatever the screen and the player) */
   if (force_smooth) return 1; /* (a player that cannot show a 60 Hz game on a faster screen: ANGLE's swap interval 2 gave 37 fps) */
   float hz = display_hz > 0 ? display_hz : disp_dt > 0 ? 1.0f / disp_dt : 60.0f; /* (the PC player shows the menus at 60 on a 120 Hz screen: the screen's own rate counts) */
   return fabsf(hz - 60.0f) > 3.0f || G.vs_race;

@@ -55,12 +55,13 @@ int app_aspect(void);
 /* the macOS player's BACKGROUND LOADING: app_loader_row(1) gives the graphics options its row; app_loader_pref reads the saved choice (1 on) from a save folder, before the game starts */
 void app_loader_row(int on);
 int app_loader_pref(const char *dir);
-/* the Windows player's DEBUG OPTIONS rows: app_pc_row(1) gives them; app_pc_pref reads the saved GRAPHICS API, FRAME PACING and FRAME TIMING LOG
- * (menu.h MENU_PC_API_*, MENU_PC_PACE_*, 0/1) from a save folder before the game starts; the pacing and the log apply at once (app_pc_pace, app_pc_log) */
+/* the Windows player's DISPLAY rows and saved graphics options (menu.h MENU_PC_API_*, MENU_PC_VSYNC_*, 0/1);
+ * app_pc_pref reads them before the game starts; FRAME-TIME LOG remains in DEBUG OPTIONS */
 void app_pc_row(int on);
 void app_pc_api_set(int api); /* the GRAPHICS API set and saved (the player's fallback to D3D11 after a crash on Vulkan) */
-void app_pc_pref(const char *dir, int out[3]);
-int app_pc_pace(void);
+void app_pc_pref(const char *dir, int out[4]);
+int app_pc_vsync(void);
+int app_pc_low_latency(void);
 int app_pc_log(void);
 /* the Windows player's network options rows (ALLOW THROUGH FIREWALL, OPEN LOG FOLDER): app_firewall_row(1) gives the screen them */
 void app_firewall_row(int on);
