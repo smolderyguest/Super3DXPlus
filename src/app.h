@@ -55,8 +55,8 @@ int app_aspect(void);
 /* the macOS player's BACKGROUND LOADING: app_loader_row(1) gives the graphics options its row; app_loader_pref reads the saved choice (1 on) from a save folder, before the game starts */
 void app_loader_row(int on);
 int app_loader_pref(const char *dir);
-/* the Windows player's DISPLAY rows and saved graphics options (menu.h MENU_PC_API_*, MENU_PC_VSYNC_*, 0/1);
- * app_pc_pref reads them before the game starts; FRAME-TIME LOG remains in DEBUG OPTIONS */
+/* the Windows player's DISPLAY and DEBUG OPTIONS rows and saved graphics options
+ * (menu.h MENU_PC_API_*, MENU_PC_VSYNC_*, 0/1); app_pc_pref reads them before the game starts */
 void app_pc_row(int on);
 void app_pc_api_set(int api); /* the GRAPHICS API set and saved (the player's fallback to D3D11 after a crash on Vulkan) */
 void app_pc_pref(const char *dir, int out[4]);

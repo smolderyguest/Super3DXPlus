@@ -2407,14 +2407,12 @@ static int page_rows(menu_state *m, int page, orow r[16]) {
     r[n++] = (orow){ "ROTARY BUZZER", "THE TONE THE MAZDA ROTARY CARS SOUND AT THE REV LIMIT, AS IN THE ARCADE", OK_SWITCH, &m->rev_tone_on };
   } else if (page == MENU_PAGE_DISPLAY) {
     static const char *const API[MENU_PC_APIS] = { "VULKAN", "D3D11", "OPENGL" };
-    static const char *const VSYNC[MENU_PC_VSYNCS] = { "OFF", "ON" };
     if (m->win_row) r[n++] = (orow){ "WINDOW MODE", "WINDOWED OR FULLSCREEN (F11 OR ALT+ENTER ANYTIME)", OK_WIN, &m->fullscreen };
     if (m->aspect_row) r[n++] = (orow){ "ASPECT RATIO", "FREE FILLS THE SCREEN (A WIDER ONE SEES MORE AT THE SIDES). 4:3 IS THE ARCADE'S PICTURE,\n16:9 A WIDESCREEN'S: BLACK BARS FILL THE REST", OK_STEP, &m->aspect, MENU_ASPECTS - 1, ASPECT_NAME };
     if (m->res_row) r[n++] = (orow){ "RESOLUTION", "TAKES EFFECT AT THE NEXT START", OK_RES, &m->hires };
     if (m->pc_row) {
       r[n++] = (orow){ "GRAPHICS API", "VULKAN (ANGLE) IS THE SMOOTHEST. D3D11 (ANGLE) OR OPENGL (THE CARD'S OWN DRIVER)\nIF IT DOES NOT START OR STUTTERS. TAKES EFFECT AT THE NEXT START", OK_STEP, &m->pc_api, MENU_PC_APIS - 1, API };
-      r[n++] = (orow){ "V-SYNC", "SYNCHRONIZES PRESENTED FRAMES WITH THE DISPLAY TO PREVENT TEARING", OK_STEP, &m->pc_vsync, MENU_PC_VSYNCS - 1, VSYNC };
-      r[n++] = (orow){ "LOW LATENCY", "WAITS FOR THE GPU AFTER EACH FRAME TO REDUCE QUEUED FRAMES; MAY LOWER PERFORMANCE", OK_SWITCH, &m->pc_low_latency };
+      r[n++] = (orow){ "V-SYNC", "SYNCHRONIZES PRESENTED FRAMES WITH THE DISPLAY TO PREVENT TEARING", OK_SWITCH, &m->pc_vsync };
     }
     r[n++] = (orow){ "MOTION INTERPOLATION", "INTERPOLATES CAR MOTION BETWEEN THE GAME'S 60 HZ UPDATES ON HIGH-REFRESH DISPLAYS AND IN VERSUS.\nADDS ONE FRAME OF INPUT DELAY", OK_SWITCH, &m->smooth_on };
     if (m->fps_row) r[n++] = (orow){ "60 FPS LOCK", "ASKS FOR A 60 HZ SCREEN. HELPS ON 90/120 HZ PHONES THAT DROP TO 45 (ANDROID 11+)", OK_SWITCH, &m->lock60 };
@@ -2442,6 +2440,7 @@ static int debug_rows(menu_state *m, orow r[10]) {
   r[2] = (orow){ "PHYSICS PANEL", "THE CAR'S SLIP, GRIP IN USE AND G FORCES OVER THE RACE (F4 ON A KEYBOARD)", OK_SWITCH, &m->phys_on };
   int n = 3;
   if (m->loader_row) r[n++] = (orow){ "BACKGROUND LOADING", "ON LOADS CARS AND TRACKS WHILE YOU BROWSE: SMOOTHER RACES, A SLOWER FIRST LOAD.\nOFF LOADS IN THE MENU FRAMES' SPARE TIME. TAKES EFFECT AT THE NEXT START", OK_SWITCH, &m->loader_on };
+  if (m->pc_row) r[n++] = (orow){ "WAIT FOR GPU", "BLOCKS UNTIL THE GPU FINISHES THE FRAME; MAY REDUCE PERFORMANCE", OK_SWITCH, &m->pc_low_latency };
   if (m->pc_row) r[n++] = (orow){ "FRAME-TIME LOG", "WRITES SLOW FRAME-TIME SAMPLES AND A SUMMARY EVERY 600 FRAMES TO LOG.TXT", OK_SWITCH, &m->pc_log };
   return n;
 }

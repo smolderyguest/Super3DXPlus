@@ -234,7 +234,7 @@ typedef struct {
    * the next start) */
   int ctl_touch; /* the last input was a touch (menu_touch) and not a pad or key (menu_action): the CONTROLS screen shows the touch controls */
   int loader_row, loader_on; /* the macOS player's BACKGROUND LOADING row (loader_row, app_loader_row) and the switch (saved; read by main_sdl.c at the start) */
-  /* the Windows player's DISPLAY rows (GRAPHICS API, V-SYNC, LOW LATENCY) and DEBUG OPTIONS' FRAME-TIME LOG */
+  /* the Windows player's DISPLAY rows (GRAPHICS API, V-SYNC) and DEBUG OPTIONS rows (WAIT FOR GPU, FRAME-TIME LOG) */
   int pc_row, pc_api, pc_vsync, pc_low_latency, pc_log;
   int center_tach; /* the touch controls' CENTER TACH (saved, off by default: hud.h center_tach, issue 63) */
   int trail_on; /* TAIL LIGHT TRAILS (GRAPHICS, saved, on by default: the arcade's CTailLampTrail, trail.c) */
