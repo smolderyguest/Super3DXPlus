@@ -148,8 +148,11 @@ static void set_car_light(render_params *rp, const car_light *l, const mat4 *vie
 #define SKY_DROP 10000.0f
 
 /* car models: the car select's (data/cars, CARDB_PACKS), then the story rivals' own
- * (data/chara, RIVALDB_CHARA) */
-#define NPACKS (CARDB_NPACKS + RIVALDB_NCHARA)
+ * (data/chara, RIVALDB_CHARA), then a slot for each 10-in-a-row character with no story
+ * pack (TENDB_CHAR's chara -1: Yuuji's white R33, issue 108), data/chara/<its folder in
+ * lower case>.wpk (pack_cars.py --chara), used only when the data has it */
+#define TEN_PACK0 (CARDB_NPACKS + RIVALDB_NCHARA)
+#define NPACKS (TEN_PACK0 + TENDB_NCHAR)
 
 /* what the menus want loaded, for the loading (load_wants_now) */
 typedef struct {
@@ -2794,8 +2797,26 @@ static const char *pack_name(int k) {
   static int i;
   i ^= 1;
   if (k < CARDB_NPACKS) snprintf(name[i], sizeof name[i], "cars/%s", CARDB_PACKS[k]);
-  else snprintf(name[i], sizeof name[i], "chara/%s", RIVALDB_CHARA[k - CARDB_NPACKS]);
+  else if (k < TEN_PACK0) snprintf(name[i], sizeof name[i], "chara/%s", RIVALDB_CHARA[k - CARDB_NPACKS]);
+  else { /* (CHARA_NIS_BCNR33_YUJI: chara/nis_bcnr33_yuji) */
+    int n = snprintf(name[i], sizeof name[i], "chara/%s", TENDB_CHAR[k - TEN_PACK0].name + 6);
+    for (int c = 6; c < n && c < (int)sizeof name[i]; ++c)
+      if (name[i][c] >= 'A' && name[i][c] <= 'Z') name[i][c] += 'a' - 'A';
+  }
   return name[i];
+}
+
+/* whether the data has 10-in-a-row character j's own pack (data from before 1.2.3 has not: the car select's model of its type, as before) */
+static int ten_pack_have(int j) {
+  static signed char have[TENDB_NCHAR];
+  if (!have[j]) {
+    char path[1200];
+    snprintf(path, sizeof path, "%s/%s.wpk", G.data_dir, pack_name(TEN_PACK0 + j));
+    FILE *f = fopen(path, "rb");
+    have[j] = f ? 1 : -1;
+    if (f) fclose(f);
+  }
+  return have[j] > 0;
 }
 
 /* One step of loading pack k: opening it, one texture or buffer of it, or first-drawing a
@@ -3188,6 +3209,7 @@ static int rival_base(int rival, int *paint) {
 static int rival_look(int rival, int *paint) {
   int base = rival_base(rival, paint);
   int chara = rival >= TEN_ROW(0) ? TENDB_CHAR[rival - TEN_ROW(0)].chara : RIVALDB[rival].chara;
+  if (chara < 0 && rival >= TEN_ROW(0) && ten_pack_have(rival - TEN_ROW(0))) return *paint = 0, TEN_PACK0 + rival - TEN_ROW(0);
   if (chara < 0) return base; /* (a rival whose type the car select lacks, Export's Shima as a Z33 for the Gemballa, still has its own model) */
   *paint = 0;
   return CARDB_NPACKS + chara;
