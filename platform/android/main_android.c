@@ -664,6 +664,43 @@ static void *game(void *arg) {
 
 #define JFN(name) Java_com_wmmt_port_MainActivity_##name
 
+/* The log written off the game's thread (as the desktop player's, main_sdl.c log_async_start): stderr's descriptor is a pipe, and a thread copies
+ * what comes through into log.txt. Unbuffered writes to the shared storage stalled the game thread a step on each line, and a versus writes
+ * hundreds in a race. A line still goes out at once (the thread writes as it reads), so a crash's last words are kept. */
+static int log_fd_out = -1, log_fd_in = -1;
+static void *log_pump(void *arg) {
+  (void)arg;
+  char b[16384];
+  for (ssize_t n; (n = read(log_fd_in, b, sizeof b)) > 0;)
+    for (ssize_t off = 0; off < n;) {
+      ssize_t w = write(log_fd_out, b + off, (size_t)(n - off));
+      if (w <= 0) break;
+      off += w;
+    }
+  return NULL;
+}
+static void log_async_start(void) {
+  if (getenv("MT3DX_LOG_SYNC") || log_fd_in >= 0) return;
+  int fds[2];
+  if (pipe(fds) != 0) return;
+  log_fd_out = dup(fileno(stderr));
+  if (log_fd_out < 0 || dup2(fds[1], fileno(stderr)) < 0) {
+    close(fds[0]), close(fds[1]);
+    if (log_fd_out >= 0) close(log_fd_out), log_fd_out = -1;
+    return;
+  }
+  close(fds[1]);
+  log_fd_in = fds[0];
+  pthread_t t;
+  if (pthread_create(&t, NULL, log_pump, NULL) != 0) {
+    dup2(log_fd_out, fileno(stderr));
+    close(log_fd_in), close(log_fd_out);
+    log_fd_in = log_fd_out = -1;
+    return;
+  }
+  pthread_detach(t);
+}
+
 JNIEXPORT void JNICALL JFN(nativeStart)(JNIEnv *env, jclass cls, jobject activity, jstring data, jstring save) {
   if (A.activity) return; /* a second onCreate (the activity remade): the game goes on */
   (*env)->GetJavaVM(env, &A.vm);
@@ -687,6 +724,7 @@ JNIEXPORT void JNICALL JFN(nativeStart)(JNIEnv *env, jclass cls, jobject activit
   log_scrub_file(log); /* (the last run's log: no public address, room code or user name stays in it) */
   freopen(log, "w", stderr);
   setvbuf(stderr, NULL, _IONBF, 0);
+  log_async_start();
   fprintf(stderr, "start (android)\n");
   { /* tests: <save>/test.env, KEY=VALUE lines set as environment variables (MT3DX_AUTODRIVE, WMMT_PILOT, ... as docs/TESTING.md) */
     char tp[600], ln[200];

@@ -3700,7 +3700,14 @@ static void menu_draw3d(void *ctx) {
     render_blend_pass(pass == WPK_BLEND);
     for (int i = 0; i < s->n; ++i) {
       if (!scene[i]) continue;
-      if (!s->cars[i].aero) wpk_paint(scene[i], s->cars[i].paint);
+      if (!s->cars[i].aero) {
+        wpk_paint(scene[i], s->cars[i].paint);
+      } else { /* (an aero kit is one scene for every car of its pack: two cars with the same kit, the versus' two 3.8RS flying in, each painted at its own draw,
+                * not both in the last one's colour) */
+        wpk_scene *base = car_pack(s->cars[i].pack);
+        if (base) wpk_paint(base, s->cars[i].paint);
+        wpk_paint(scene[i], s->cars[i].paint), wpk_share_sync(scene[i]);
+      }
       mat4 model;
       memcpy(model.m, s->cars[i].model, sizeof model.m);
       const float *e = s->eye;
@@ -4218,6 +4225,11 @@ static void vs_profile(unsigned char *p) {
     for (int mk = 0; mk < CARDB_ALL; ++mk)
       for (int ci = 0; ci < CARDB_NCARS[mk]; ++ci)
         if (strstr(CARDB_CARS[mk][ci].label, getenv("MT3DX_CARPICK"))) G.menu.maker = mk, G.menu.car = ci, G.menu.color = 0, mk = CARDB_ALL, ci = 999;
+  if (getenv("MT3DX_CARPICK")) { /* (its MT3DX_CARPICK_COLOR and _AERO in the profile too: the cars flying in show them) */
+    const char *e;
+    if ((e = getenv("MT3DX_CARPICK_COLOR")) && atoi(e) >= 0 && atoi(e) < CARDB_CARS[G.menu.maker][G.menu.car].ncolors) G.menu.color = atoi(e);
+    if ((e = getenv("MT3DX_CARPICK_AERO")) && atoi(e) >= 0 && atoi(e) <= 3) G.menu.aero[G.menu.maker][menu_slot(&G.menu)] = atoi(e);
+  }
   menu_tune(&G.menu, &power, &handling);
   p[0] = (unsigned char)(G.menu.maker + CARDB_MAKER0), p[1] = (unsigned char)G.menu.car, p[2] = (unsigned char)G.menu.color; /* (the arcade's maker: vs_car) */
   p[3] = (unsigned char)power, p[4] = (unsigned char)handling;

@@ -23,6 +23,8 @@
 #include <sys/stat.h>
 #ifdef _WIN32
 #include <direct.h>
+#include <fcntl.h>
+#include <io.h>
 #include <windows.h>
 #include <shellapi.h>
 #endif
@@ -105,11 +107,67 @@ __declspec(dllexport) int AmdPowerXpressRequestHighPerformance = 1;
 #define setenv(k, v, overwrite) ((overwrite) || !getenv(k) ? _putenv_s(k, v) : 0)
 #endif
 
+/* The log written off the game's thread. stderr was unbuffered (the setvbuf below asks for a size of 0, which Windows refuses), and on Windows a
+ * line to a file took 5 to 20 ms there: the game thread stalled a step on each one, and a versus writes hundreds in a race (DETAILED NET LOG, on by
+ * default; many from inside the step, at every contact), which played as input lag. Now stderr's descriptor is a pipe (a line into it costs
+ * microseconds, 1 MB of slack) and a thread copies what comes through to wherever stderr went before (the log file, play.bat's 2> log.txt, a
+ * service's journal). log_async_stop drains it into the file before the log is closed or the process leaves. MT3DX_LOG_SYNC=1: as before. */
+static int log_fd_out = -1, log_fd_in = -1;
+static SDL_Thread *log_thread;
+static void log_async_stop(void);
+static int log_pump(void *arg) {
+  (void)arg;
+  char b[16384];
+  for (int n; (n = (int)read(log_fd_in, b, sizeof b)) > 0;)
+    for (int off = 0; off < n;) {
+      int w = (int)write(log_fd_out, b + off, (unsigned)(n - off));
+      if (w <= 0) break;
+      off += w;
+    }
+  return 0;
+}
+static void log_async_start(void) {
+  if (getenv("MT3DX_LOG_SYNC") || log_thread) return;
+  fflush(stderr);
+  int fds[2];
+#ifdef _WIN32
+  if (_pipe(fds, 1 << 20, _O_BINARY) != 0) return;
+#else
+  if (pipe(fds) != 0) return;
+#endif
+  log_fd_out = dup(fileno(stderr));
+  if (log_fd_out < 0 || dup2(fds[1], fileno(stderr)) < 0) {
+    close(fds[0]), close(fds[1]);
+    if (log_fd_out >= 0) close(log_fd_out), log_fd_out = -1;
+    return;
+  }
+  close(fds[1]); /* (stderr's descriptor is the pipe's only writer: putting it back ends the thread's reading) */
+  log_fd_in = fds[0];
+  log_thread = SDL_CreateThread(log_pump, "log", NULL);
+  if (!log_thread) { /* (no thread: stderr straight to its file again) */
+    dup2(log_fd_out, fileno(stderr));
+    close(log_fd_in), close(log_fd_out);
+    log_fd_in = log_fd_out = -1;
+    return;
+  }
+  atexit(log_async_stop); /* (an exit() anywhere: the pipe drained into the file first) */
+}
+static void log_async_stop(void) {
+  if (!log_thread) return;
+  fflush(stderr);
+  dup2(log_fd_out, fileno(stderr)); /* (the pipe's writer closed: the thread copies what is left and ends) */
+  SDL_WaitThread(log_thread, NULL);
+  log_thread = NULL;
+  close(log_fd_in), close(log_fd_out);
+  log_fd_in = log_fd_out = -1;
+}
+
 /* started when the player begins to quit: six seconds on, whatever still hangs (the audio device, a driver) is cut off */
 static int exit_watchdog(void *arg) {
   (void)arg;
   SDL_Delay(6000);
   fprintf(stderr, "quitting took too long: leaving anyway\n");
+  log_async_stop();
   _exit(1);
   return 0;
 }
@@ -1299,6 +1357,7 @@ static int restart_on_angle(void) {
   fprintf(stderr, "AMD graphics (%s): starting again on ANGLE (--native-gl keeps the driver's OpenGL ES)\n", (const char *)glGetString(GL_RENDERER));
   SDL_setenv("MT3DX_ANGLE_AUTO", "1", 1);
   fflush(stderr);
+  log_async_stop(); /* (before the new run inherits stderr: the pipe must not live on in it) */
   if (P.log_file[0]) fclose(stderr);
   STARTUPINFOA si;
   PROCESS_INFORMATION pi;
@@ -1411,6 +1470,7 @@ int main(int argc, char **argv) {
     }
   }
 #endif
+  log_async_start(); /* (the log's lines written by a thread of their own, not the game's: log_async_start) */
 
   SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1"); /* a pad works with the window behind another */
 #ifdef _WIN32
@@ -1731,12 +1791,14 @@ int main(int argc, char **argv) {
   for (int i = 0; i < 60 && !P.game_done; ++i) SDL_Delay(50);
   if (!P.game_done) {
     fprintf(stderr, "the game thread did not stop: leaving anyway\n");
+    log_async_stop();
     _exit(1);
   }
   SDL_WaitThread(P.game, NULL);
   if (vk_guard_frames > 0) vk_guard_clear(); /* (quit within the check's 3 s: no crash) */
   if (P.audio) SDL_CloseAudioDevice(P.audio);
   SDL_Quit();
+  log_async_stop(); /* (everything written so far into the log file, before it is closed and scrubbed) */
   if (P.log_file[0]) { /* (the log closed and scrubbed of public addresses, room codes and user names: it is attached to bug reports) */
     fflush(stderr);
 #ifdef _WIN32
