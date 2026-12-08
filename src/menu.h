@@ -490,6 +490,7 @@ typedef struct {
     int ready, auto_ready;  /* this player is ready for the next round (a click each round; the host's START waits for every other player), and clicks it by itself (AUTO READY, saved) */
     unsigned char ready_of[MENU_VS_PLAYERS]; /* each player's, from its status */
     int free; /* FREE DRIVE (hidden, experimental): this machine's own versus game, started at once, 99 km (app.c vs_menu) */
+    int km_before_free; /* the lobby's distance before free drive set its 99 km, put back when it is left (issue 109) */
     int away; /* out of the lobby, still in its game: 1 CHANGE CAR (the garage's cars, no new one), 2 CUSTOMIZE CAR (no delete); NOT READY meanwhile, back to the lobby after */
     int racing[MENU_VS_PLAYERS];
     int ramp, km;        /* the host's choice (the others: the last race's) */

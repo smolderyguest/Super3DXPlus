@@ -5505,6 +5505,7 @@ static void back_to_modes(menu_state *m, int white) {
 /* free drive left (its pause menu's EXIT, or back on its area vote): its game closed (app.c vs_menu, the versus screens left), back to the game mode select */
 static void free_drive_leave(menu_state *m, int white) {
   m->vs.free = 0;
+  if (m->vs.km_before_free) m->vs.km = m->vs.km_before_free, m->vs.km_before_free = 0; /* (its 99 km is no lobby distance: the lobby's goes 1 to 50, and the first press took it to 50, issue 109) */
   m->vs.connect = -1;
   m->vs.day = m->vs.tuning = m->vs.tuned = 0;
   m->tune_confirm = 0;
@@ -12533,6 +12534,7 @@ static void step(menu_state *m) {
     snd_menu(SND_TIME_EXTEND); /* (system_se/turning6, the checkpoint's TIME EXTEND) */
     fprintf(stderr, "free drive: on\n");
     m->vs.free = 1;
+    if (!m->vs.km_before_free) m->vs.km_before_free = m->vs.km;
     m->game = MENU_GAME_VS;
     m->vs.kind = MENU_VS_LAN;
     m->sel_menu = SELMENU_VS;

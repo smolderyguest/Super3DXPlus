@@ -482,10 +482,23 @@ void net_scan(double now, int on) {
   struct sockaddr_in to;
   memset(&to, 0, sizeof to);
   to.sin_family = AF_INET;
+  /* (255.255.255.255 leaves by one adapter only, Windows' first: each network's own broadcast address too, a VPN's (Radmin, Hamachi) among them, issue 107) */
+  uint32_t ip[16], mask[16], bc[17];
+  int nif = net_ifs(ip, mask, 16), nbc = 0;
+  bc[nbc++] = INADDR_BROADCAST;
+  for (int k = 0; k < nif; ++k) {
+    if (!mask[k] || mask[k] == 0xffffffffu) continue; /* (a /32: no network to look in) */
+    uint32_t a = ip[k] | ~mask[k];
+    int dup = 0;
+    for (int j = 0; j < nbc; ++j) dup |= bc[j] == a;
+    if (!dup) bc[nbc++] = a;
+  }
   for (int p = 0; p < NET_PORT_TRIES; ++p) { /* (a host on another port than the usual, its own taken: the ports it tries) */
     to.sin_port = htons((uint16_t)(NET_PORT + p));
-    to.sin_addr.s_addr = htonl(INADDR_BROADCAST);
-    sendto(S.fd, (const char *)d, sizeof d, 0, (struct sockaddr *)&to, sizeof to);
+    for (int j = 0; j < nbc; ++j) {
+      to.sin_addr.s_addr = htonl(bc[j]);
+      sendto(S.fd, (const char *)d, sizeof d, 0, (struct sockaddr *)&to, sizeof to);
+    }
     to.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     sendto(S.fd, (const char *)d, sizeof d, 0, (struct sockaddr *)&to, sizeof to);
   }
