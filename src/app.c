@@ -1611,6 +1611,8 @@ static int options_load(void) {
   if (n >= 3 && fscanf(f, " glow %d", &gw) == 1) G.menu.glow_on = gw != 0;
   int bf = 0; /* (MIRROR DISTANCE, after it: STANDARD unless the file says otherwise) */
   if (n >= 3 && fscanf(f, " mirrorfar %d", &bf) == 1 && bf >= 0 && bf < MENU_BMS) G.menu.bm_far = bf;
+  int of = 1; /* (SPEED CAMERA FLASH, after it: on unless the file says otherwise) */
+  if (n >= 3 && fscanf(f, " orvisflash %d", &of) == 1) G.menu.orvis_on = of != 0;
   fclose(f);
   if (n < 3) return 0;
   G.menu.aa_mode = have_g2 && g2[0] >= 0 && g2[0] <= 2 ? g2[0] : hq[5] ? 2 : 1;
@@ -1629,8 +1631,8 @@ static int options_load(void) {
 }
 
 static void options_save(void) {
-  static int last[101] = { -1 };
-  int now[101] = { G.menu.gyro, G.menu.gyro_sens, G.menu.over_on, G.menu.sharp_on, G.menu.pedal_slide, G.menu.ao_on,
+  static int last[102] = { -1 };
+  int now[102] = { G.menu.gyro, G.menu.gyro_sens, G.menu.over_on, G.menu.sharp_on, G.menu.pedal_slide, G.menu.ao_on,
                   G.menu.bm_on, G.menu.hd_tex, G.menu.bloom_on, G.menu.ssao_on, G.menu.wet_on, G.menu.paint_on,
                   G.menu.aa4, G.menu.hires };
   for (int g = 0; g < 3; ++g)
@@ -1663,7 +1665,7 @@ static void options_save(void) {
   now[93] = G.menu.aspect;
   now[94] = G.menu.vol[6];
   now[95] = G.menu.vol[7];
-  now[96] = G.menu.fog_lv, now[97] = G.menu.blur_pct, now[98] = G.menu.roof_fov, now[99] = G.menu.glow_on, now[100] = G.menu.bm_far;
+  now[96] = G.menu.fog_lv, now[97] = G.menu.blur_pct, now[98] = G.menu.roof_fov, now[99] = G.menu.glow_on, now[100] = G.menu.bm_far, now[101] = G.menu.orvis_on;
   now[12] = G.menu.aa_mode == 2; /* (the option line's 4X, as it was) */
   if (G.options_global && !memcmp(now, last, sizeof now)) return;
   char path[1100];
@@ -1717,6 +1719,7 @@ static void options_save(void) {
   fprintf(f, "rooffov %d\n", now[98]);
   fprintf(f, "glow %d\n", now[99]);
   fprintf(f, "mirrorfar %d\n", now[100]);
+  fprintf(f, "orvisflash %d\n", now[101]);
   fclose(f);
   memcpy(last, now, sizeof last);
   G.options_global = 1;
@@ -6014,7 +6017,7 @@ static float frame_time(float dt) {
   return f;
 }
 
-void app_frame(float dt) {
+static void app_frame_body(float dt) {
   net_log_force(G.menu.net_log);
   hud_set_ping(G.menu.net_ping);
   if (G.menu.screen == MENU_NETWORK && G.in_menu && !(G.menu.t % 30)) net_info_fill(&G.menu); /* (the network options' lines, twice a second) */
@@ -6397,7 +6400,7 @@ void app_frame(float dt) {
     stagefx_player(car_kmh(&G.car), G.menu.game == MENU_GAME_TA && G.rival < 0 && !G.vs_race && !G.n_ten ? car_course_id(G.race_course) : -1,
                    sqrtf(G.car.effect.vel[0] * G.car.effect.vel[0] + G.car.effect.vel[1] * G.car.effect.vel[1] + G.car.effect.vel[2] * G.car.effect.vel[2])); /* (the speed cameras', the shooting stars' and the Hakone birds' speeds) */
     stagefx_step(G.car.race.play_state == 2, G.car.race.place, G.car.race.place_at, G.car.body + 12); /* (clStageEffectObjectManager::update: the place wakes what goes by) */
-    if (stagefx_orvis_fired()) hud_orvis_flash(); /* (a speed camera passed fast enough) */
+    if (stagefx_orvis_fired() && G.menu.orvis_on) hud_orvis_flash(); /* (a speed camera passed fast enough; GAMEPLAY > SPEED CAMERA FLASH, issue 100) */
     for (int k = 0; k < CAR_RIVALS; ++k)
       spark_step(1 + k, G.car.rival_body[k], G.car.rival_shown[k] ? &G.car.rival_effect[k] : NULL);
     static unsigned fd_steps; /* (free drive's log, every 10 s of steps) */
@@ -6915,4 +6918,54 @@ void app_vs_leave(void) {
   snprintf(path, sizeof path, "%s/vs_server", G.save_dir);
   remove(path);
   G.menu.vs.ip[0] = 0;
+}
+
+/* the quit key's two presses (issue 101): when the first came, and the key's name for the notice */
+#define QUIT_WINDOW_MS 2000.0
+static volatile double quit_first;
+static char quit_key[16];
+
+int app_quit_request(const char *key) {
+  const double t = now_ms(), f = quit_first;
+  if (f > 0.0 && t - f < QUIT_WINDOW_MS) {
+    quit_first = 0.0;
+    fprintf(stderr, "quit: confirmed\n");
+    return 1;
+  }
+  snprintf(quit_key, sizeof quit_key, "%s", key && *key ? key : "ESC");
+  quit_first = t;
+  return 0;
+}
+
+/* the notice across the middle of the screen, over the menus and the race alike, faded out over its last quarter second */
+static void quit_draw(void) {
+  const double f = quit_first, age = f > 0.0 ? now_ms() - f : QUIT_WINDOW_MS;
+  if (age >= QUIT_WINDOW_MS) return;
+  char s[48];
+  snprintf(s, sizeof s, "PRESS %s AGAIN TO QUIT", quit_key);
+  const float w = G.hud.screen_w, h = G.hud.screen_h, px = 4.0f, tw = hud_ui_text_width(s, px);
+  const float a = age > QUIT_WINDOW_MS - 250.0 ? (float)((QUIT_WINDOW_MS - age) / 250.0) : 1.0f;
+  glViewport(0, 0, G.fb_w, G.fb_h);
+  hud_ui_begin(w, h);
+  hud_ui_rect(0, 0.5f * h - 60.0f, w, 120.0f, 0, 0, 0, 0.7f * a);
+  hud_ui_text(s, 0.5f * (w - tw), 0.5f * h - 3.5f * px, px, 1.0f, 1.0f, 1.0f, a);
+  hud_ui_end();
+}
+
+void app_frame(float dt) {
+  app_frame_body(dt);
+  if (app_movie() < 0) quit_draw(); /* (under an attract movie the platform draws it after the movie: app_quit_overlay) */
+}
+
+void app_quit_overlay(void) { quit_draw(); }
+
+int app_back_key(const char *key) {
+  if (G.in_menu && G.menu.screen <= MENU_START) return app_quit_request(key) ? 1 : 2; /* (the title and its attract loop: the starting page) */
+  if (app_racing()) { /* (a race: its pause, where back goes on as the menus' BACK) */
+    app_key(APP_KEY_PAUSE, 1);
+    app_key(APP_KEY_PAUSE, 0);
+    return 0;
+  }
+  app_menu_action(BM_BACK);
+  return 0;
 }

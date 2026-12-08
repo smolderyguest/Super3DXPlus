@@ -747,6 +747,7 @@ static int game(void *arg) {
       else if (ev[i].kind == 5) app_phys(-1);
       else if (ev[i].kind == 6) app_tune(-1);
       else if (ev[i].kind == 7) app_set_fullscreen(!app_fullscreen()); /* F11, Alt+Enter */
+      else if (ev[i].kind == 8) { if (!app_bind_capturing() && !app_racing()) app_menu_action(BM_BACK); } /* a right click: BACK in the menus, the pause menu and the results */
       else if (ev[i].kind == 2) app_input(ev[i].phase, ev[i].code, ev[i].flags & 1, ev[i].flags >> 1); /* (the bindings) */
       else app_touch((void *)(intptr_t)1, ev[i].phase, ev[i].x, ev[i].y);
     }
@@ -821,6 +822,7 @@ static int game(void *arg) {
     }
     bgm_level(app_bgm_level());
     if (movie_active()) movie_draw(CRT.on || off ? fb_w : P.win_w, CRT.on || off ? fb_h : P.win_h); /* (over the frame, in the texture the CRT pass takes) */
+    if (app_movie() >= 0) app_quit_overlay(); /* (Esc's PRESS ESC AGAIN TO QUIT over the movie, not under it) */
     if (off && !CRT.on) { /* (before the shot: it sees what the window gets) */
       int ox, oy;
       fit_offset(P.win_w, P.win_h, fb_w, fb_h, &ox, &oy);
@@ -1614,10 +1616,11 @@ int main(int argc, char **argv) {
       for (int k = 0; s && *s; s = strchr(s, ';') ? strchr(s, ';') + 1 : NULL, ++k) {
         double at;
         int x, y;
-        if (k < ci || sscanf(s, "%lf:%d,%d", &at, &x, &y) != 3 || t < at) continue;
+        char r = 0;
+        if (k < ci || sscanf(s, "%lf:%d,%d,%c", &at, &x, &y, &r) < 3 || t < at) continue; /* (",r" after the place: the right button) */
         ci = k + 1;
         SDL_Event ev = { 0 };
-        ev.type = SDL_MOUSEBUTTONDOWN, ev.button.button = SDL_BUTTON_LEFT, ev.button.x = x, ev.button.y = y;
+        ev.type = SDL_MOUSEBUTTONDOWN, ev.button.button = r == 'r' ? SDL_BUTTON_RIGHT : SDL_BUTTON_LEFT, ev.button.x = x, ev.button.y = y;
         SDL_PushEvent(&ev);
         ev.type = SDL_MOUSEBUTTONUP;
         SDL_PushEvent(&ev);
@@ -1694,6 +1697,7 @@ int main(int argc, char **argv) {
         left_down = 1;
         push_ev(0, TOUCH_BEGAN, to_layout_x(e.button.x), to_layout_y(e.button.y));
       }
+      if (e.button.button == SDL_BUTTON_RIGHT && !left_down) push_ev(8, 0, 0, 0); /* a right click: the menus' BACK (issue 105) */
       break;
     case SDL_MOUSEMOTION:
       if (left_down) push_ev(0, TOUCH_MOVED, to_layout_x(e.motion.x), to_layout_y(e.motion.y));
@@ -1707,7 +1711,7 @@ int main(int argc, char **argv) {
     case SDL_KEYDOWN:
     case SDL_KEYUP: {
       int down = e.type == SDL_KEYDOWN, sym = (int)e.key.keysym.sym;
-      if (down && sym == SDLK_ESCAPE && !app_bind_capturing()) P.quit = 1;
+      if (down && !e.key.repeat && sym == SDLK_ESCAPE && !app_bind_capturing() && app_quit_request("ESC")) P.quit = 1; /* (twice in two seconds: issue 101) */
       if (down && !e.key.repeat && sym == SDLK_F3 && !app_bind_capturing()) push_ev(4, 0, 0, 0); /* F3: the input readout on and off */
       if (down && !e.key.repeat && sym == SDLK_F4 && !app_bind_capturing()) push_ev(5, 0, 0, 0); /* F4: the physics panel on and off */
       if (down && !e.key.repeat && sym == SDLK_F5 && !app_bind_capturing()) push_ev(6, 0, 0, 0); /* F5: the steering filter's tuning panel */

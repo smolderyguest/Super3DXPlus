@@ -44,7 +44,7 @@ typedef struct { int axis; int code; float v; } pad_ev;
 static struct {
   JavaVM *vm;
   jobject activity;
-  jmethodID show_movie, play_bgm, bgm_next, bgm_level, fail, exit_app, rumble, prefer_refresh;
+  jmethodID show_movie, play_bgm, bgm_next, bgm_level, fail, exit_app, rumble, prefer_refresh, back_result;
   int exit_sent;
   char data_dir[512], save_dir[512];
   pthread_mutex_t mx;
@@ -53,7 +53,7 @@ static struct {
   int window_changed, paused, started;
   touch_ev touches[TOUCH_MAX];
   int n_touch;
-  int press_start, movie_done_ev, memory_warning;
+  int press_start, movie_done_ev, memory_warning, back_ev;
   pad_ev pads[PAD_MAX];
   int n_pad;
   int touch_ui, touch_ui_new; /* the on-screen touch controls (MainActivity's choice: on, off, or off while a pad is used) */
@@ -556,7 +556,7 @@ static void *game(void *arg) {
   int failed = 0, away = 0;
   for (;;) {
     touch_ev tv[TOUCH_MAX];
-    int nt, press, done, warn, tilt_new;
+    int nt, press, done, warn, back, tilt_new;
     float tilt;
     pthread_mutex_lock(&A.mx);
     while (A.paused || (!A.window && !A.window_changed)) {
@@ -580,8 +580,8 @@ static void *game(void *arg) {
     memcpy(pv, A.pads, np * sizeof *pv);
     A.n_pad = 0;
     A.touch_ui_new = 0;
-    press = A.press_start, done = A.movie_done_ev, warn = A.memory_warning;
-    A.press_start = A.movie_done_ev = A.memory_warning = 0;
+    press = A.press_start, done = A.movie_done_ev, warn = A.memory_warning, back = A.back_ev;
+    A.press_start = A.movie_done_ev = A.memory_warning = A.back_ev = 0;
     tilt = A.tilt, tilt_new = A.tilt_new;
     A.tilt_new = 0;
     pthread_mutex_unlock(&A.mx);
@@ -606,6 +606,10 @@ static void *game(void *arg) {
       app_movie_done();
     }
     if (press) app_press_start();
+    for (; back > 0; --back) { /* the back key: a screen back in the menus, the pause in a race; on the starting page, twice to leave (MainActivity.backResult) */
+      int r = app_back_key("BACK");
+      if (r) (*env_here())->CallVoidMethod(env_here(), A.activity, A.back_result, (jint)r);
+    }
     if (touch_ui_new) hud_set_style(touch_ui ? HUD_STYLE_TOUCH : HUD_STYLE_ARCADE);
     pad_events(pv, np);
     for (int i = 0; i < nt; ++i)
@@ -672,6 +676,7 @@ JNIEXPORT void JNICALL JFN(nativeStart)(JNIEnv *env, jclass cls, jobject activit
   A.exit_app = (*env)->GetMethodID(env, cls, "exitApp", "()V");
   A.rumble = (*env)->GetMethodID(env, cls, "rumble", "(FF)V");
   A.prefer_refresh = (*env)->GetMethodID(env, cls, "preferRefresh", "(I)V");
+  A.back_result = (*env)->GetMethodID(env, cls, "backResult", "(I)V");
   const char *d = (*env)->GetStringUTFChars(env, data, NULL), *s = (*env)->GetStringUTFChars(env, save, NULL);
   snprintf(A.data_dir, sizeof A.data_dir, "%s", d);
   snprintf(A.save_dir, sizeof A.save_dir, "%s", s);
@@ -776,6 +781,14 @@ JNIEXPORT void JNICALL JFN(nativeMovieDone)(JNIEnv *env, jclass cls) {
 JNIEXPORT void JNICALL JFN(nativePressStart)(JNIEnv *env, jclass cls) {
   pthread_mutex_lock(&A.mx);
   A.press_start = 1;
+  pthread_mutex_unlock(&A.mx);
+}
+
+/* the system back key (the phone's, or a pad's that sends it), for the game's thread: app_back_key (issue 101: one back press left the game) */
+JNIEXPORT void JNICALL JFN(nativeBack)(JNIEnv *env, jclass cls) {
+  (void)env, (void)cls;
+  pthread_mutex_lock(&A.mx);
+  A.back_ev++;
   pthread_mutex_unlock(&A.mx);
 }
 

@@ -244,6 +244,7 @@ typedef struct {
    * (GAMEPLAY: 0 the arcade's, else MENU_ROOF_FOV[] degrees up and down, issue 83); all saved */
   int fog_lv, blur_pct, roof_fov;
   int glow_on; /* GRAPHICS > NEON GLOW: the night maps' fake bloom (render_flare), the arcade's, on */
+  int orvis_on; /* GAMEPLAY > SPEED CAMERA FLASH (issue 100): the time attack's speed cameras flash the screen red when passed fast, as in the arcade; on */
   int bm_far; /* GRAPHICS > MIRROR DISTANCE (issue 83): MENU_BM_* how far the back mirror draws */
   int trail_on; /* TAIL LIGHT TRAILS (GRAPHICS, saved, on by default: the arcade's CTailLampTrail, trail.c) */
   int view_far; /* DRAW DISTANCE's step (MENU_FAR_K) */
