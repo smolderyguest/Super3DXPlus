@@ -342,7 +342,7 @@ static struct {
   /* a select's race after its first: frames left of its fade in (the previous race's
    * STORYRACE_FADE: clRaceThread::run's setFade(0, 1, 1/3)) over its movie, and that fade */
   int period_in, period_fade;
-  /* a movie after the select's last race (clEffStoryType's period after it: episode 14's TO BE CONTINUED): 1 playing, 2 played; the race's end
+  /* a movie after the select's last race (clEffStoryType's period after it: episode 14's TO BE CONTINUED): 1 playing, 3 held under the result, 2 played; the race's end
    * kept through it (car_movie_start clears the car) and the frames its show has stood held at its end */
   int epilogue, epi_hold;
   car_race epi_race;
@@ -2680,6 +2680,7 @@ const char *app_bgm(void) {
     return NULL;
   }
   if (ten_music() && G.menu.ten_set == 5) return NULL; /* (NO BGM picked) */
+  if (!G.in_menu && !G.menu.finish && (G.epilogue == 3 || (G.epilogue == 1 && hud_demo_held_last()))) return NULL; /* (the song stops as the movie after the last race is held negated, issue 108) */
   if (ten_music() && !G.ten_bgm_off) return TEN_LOOP[ten_row()][0]; /* (the loop it starts on) */
   return !G.in_menu && G.ten_bgm_off && !G.menu.finish ? NULL : menu_bgm(&G.menu, !G.in_menu);
 }
@@ -3944,7 +3945,7 @@ static int mini_draw(void *ctx, float fade) {
  * the race's course, its cars the race's rivals by their ECarType; the race (set up already)
  * starts over once it is done (movie_close) */
 #define MOVIE_FADE 20 /* clRaceThread::race's setFade: 1/3 s */
-#define EPI_HOLD 150 /* frames the movie after the last race stands at its held end before the result */
+#define EPI_HOLD 10 /* frames the movie after the last race stands at its held end before the result opens (the arcade: TO BE CONTINUED some 1.75 s after the negation, the result its own lead in, issue 108) */
 /* a getFade's colour (clFader::draw: 1 atract_p_black, 2 Full_white) as hud_fade's grey */
 static float fade_grey(int fade) { return fade == 2 ? 1.0f : 0.0f; }
 static void story_cut_start(void);
@@ -6260,6 +6261,12 @@ static void app_frame_body(float dt) {
   /* the race's end, FINISH or TIME UP over the race running on, then white: the menus */
   /* (a story race's goal holds the finish's count while the rival's last line is up: goal_hold below) */
   if (G.menu.finish && !G.goal_hold && menu_finish_update(&G.menu, dt) == MENU_LEAVE) {
+    if (G.epilogue == 3) { /* (the movie held under the result: closed now) */
+      car_movie_end();
+      hud_demo_end();
+      G.movie_len = 0;
+      G.epilogue = 2;
+    }
     snd_quiet();
     hud_init(&G.hud, G.hud.screen_w, G.hud.screen_h);
     G.in_menu = 1;
@@ -6357,9 +6364,12 @@ static void app_frame_body(float dt) {
        * time stands and its picture with it (clGraphicFreezeCallback) */
       if (hud_demo_step()) {
         if (G.interp) pose_get(&G.car, &pose_prev), pose_prev_ok = 1; /* (it stands still: nothing to blend towards) */
-        /* (the movie after the last race ends held, its picture negated, with nothing to let it go: the result comes over it after a while) */
+        /* (the movie after the last race ends held, its picture negated, with nothing to let it go: the result comes over it after a while,
+         * the held picture, the Devil Z in it, staying under the result as in the arcade (issue 108): epilogue 3, the race's end back for the
+         * result, the movie closed as the result leaves) */
         if (G.epilogue == 1 && hud_demo_held_last() && ++G.epi_hold >= EPI_HOLD) {
-          movie_close();
+          G.epilogue = 3;
+          G.car.race = G.epi_race;
           break;
         }
         continue;
@@ -6389,7 +6399,8 @@ static void app_frame_body(float dt) {
    * loss's, with its face), the cut-in's own steps run on; then the picture is as it was and the goal camera plays on to the result. */
   {
     const int goal = G.rival >= 0 && G.menu.game == MENU_GAME_STORY && G.menu.finish && G.menu.finish_goal &&
-                     (G.menu.finish_story == 1 || G.menu.finish_story == 2) && G.car.race.state == CAR_RACE_GOAL;
+                     (G.menu.finish_story == 1 || G.menu.finish_story == 2) && G.car.race.state == CAR_RACE_GOAL &&
+                     G.epilogue != 3; /* (not over the movie after the last race held negated: its own negation would undo that one, issue 108) */
     if (!goal) G.goal_hold = G.goal_held = 0;
     else if (!G.goal_held) {
       if (!G.goal_hold) G.goal_hold = 1;
@@ -6493,7 +6504,8 @@ static void app_frame_body(float dt) {
       if (now != was) fprintf(stderr, "ten car sound %s (countdown %.2f, beaten %d)\n", now ? "off" : "on", (double)cr->countdown, cr->ten_beaten), was = now;
     }
   } else {
-    snd_car_mute(G.menu.finish || (!G.in_menu && G.car.race.play_state == 2 && G.car.race.countdown <= 0.0f && G.car.race.remain <= 0.0f)); /* (the car goes quiet as the line is crossed, as in the 10-in-a-row; the effects go on) */
+    snd_car_mute(G.menu.finish || G.epilogue == 1 || G.epilogue == 3 || /* (and through the movie after the last race, issue 108: it clears the car's race) */
+                 (!G.in_menu && G.car.race.play_state == 2 && G.car.race.countdown <= 0.0f && G.car.race.remain <= 0.0f)); /* (the car goes quiet as the line is crossed, as in the 10-in-a-row; the effects go on) */
   }
   /* the time attack console's sounds: TIME EXTEND at a checkpoint, the last seconds' ticks */
   car_race *race = &G.car.race;
@@ -6556,7 +6568,7 @@ static void app_frame_body(float dt) {
 #endif
   if (G.vs_race && G.vs_forfeit && G.vs_left_t > 120 && !race->over) race->vs_place = 1, race->over = 1; /* (every other machine left: the round ends, the one left the winner) */
   if (race->over && !G.menu.finish && !movie && story_epilogue_start(race)) movie = 1;
-  if (race->over && !G.menu.finish && !movie) {
+  if (race->over && !G.menu.finish && (!movie || G.epilogue == 3)) {
     int goal = race->state == CAR_RACE_GOAL;
     garage_save(); /* the mileage */
     menu_result res;
