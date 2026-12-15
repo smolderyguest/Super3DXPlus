@@ -138,6 +138,7 @@ Every race packet carries its sender's round trip to the host after the car link
 | 172 | the time a race starts with grows with its km (360 s x km / 13 above 13 km: the arcade's time is for its 13 km), so a long race ends for every player at the same time |
 | 173 | the host's TIME LIMIT setting rides bit 6 of the GO's ramp (off: every player's time held at 999); an older build throws such a GO away |
 | 174 | a profile's maker is the arcade's (the port's + CARDB_MAKER0), so the Japan build (GEMBALLA in front) and the Export build see each other's cars (issue 64); a Gemballa shows as a Z33 on the standard Export build, driving as its own ECarType with its own horsepower, and as itself on the Export build with the Gemballa cars put back (issue 79: no change on the wire, that build sends and reads the arcade's makers as the Japan one does) |
+| 175 | `MENU_VS_TA` (status 13) for Solo Time Attack in the versus lobby, host `READY (CALL TA)` toggle, and `VERSION MISMATCH` guards blocking Solo TA / race start with older builds |
 
 ## Ready and the hang check
 
