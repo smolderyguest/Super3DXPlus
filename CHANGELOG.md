@@ -2,6 +2,14 @@
 
 What Super3DX+ adds or changes compared with [Re3DX+](NOTICE.md). Longer explanations are in `docs/`.
 
+## 1.2.4
+
+**Versus: protocol 175.** Players on 1.2.3 and earlier cannot race this version (the lobby shows VERSION MISMATCH). **Updating:** no full conversion: the setup's update builds the game and redoes only `menu_extra.bin` and the sound step (seconds), keeping your data and saves.
+
+- **Versus: Steam P2P and simultaneous UDP hosting.** Online rooms on PC can host over Steam P2P (`steam_api64.dll` / Spacewar) alongside UDP at the same time, so Steam friends and Android/UDP players can join the same lobby. The host screen adds **STEAM INVITE** (opens the Steam overlay invite dialog) and a **UDP CODE** / **STEAM CODE** toggle to switch the displayed room code between the Steam ID and the UDP IP/port code.
+- **Versus: Solo Time Attack (`SOLO TA`) and arcade New Challenger.** Players (host or client) can enter Solo Time Attack from the versus lobby (`IN TA`, status 13) while waiting, without holding up the room. When every other player in the lobby is ready (including the host's **READY (CALL TA)** toggle when someone is in TA), players in Solo TA receive the arcade's New Challenger animation and sound (`menu_layout_challenger` / `cons_use_buyin`, `challeng` / `challeng2`) and return directly to the lobby. Blocked when any player in the lobby has a version mismatch.
+- **Volume: `MENU SONG` selector (`DEFAULT (MAXI3DX+)`, `MAXI3DX`, `MAXI3`, `CUSTOM`).** Adds a **MENU SONG** row below **MUSIC TEST** (saved in `option` as `menusong`) to switch the menu Entry, Select, and Result music. Setup automatically converts the Maxi 3DX and Maxi 3 menu tracks from your own copy of the game, and optionally includes custom `entry.ogg`, `select.ogg`, and `result.ogg` placed in `src/songs/` (automatically converting non-Vorbis `.ogg`, `.m4a`, `.mp3`, or `.wav` files to Ogg Vorbis 44100 Hz).
+
 ## 1.2.3
 
 **Versus: protocol 174, as 1.2.0 to 1.2.2:** they all race each other (a 1.2.2 player still has the log stalls below on its side). **Updating:** no full conversion: the setup's update builds the game and redoes the menu_extra.bin step (seconds) and the car steps (a few minutes).
