@@ -48,6 +48,7 @@
 #include "mathx.h"
 #include "menu.h"
 #include "minicourse.h"
+#include "steam_p2p.h"
 #include "nat.h"
 #include "netdiag.h"
 #include "net.h"
@@ -384,6 +385,8 @@ static struct {
   unsigned char vs_left[CAR_LINK_MACHINES]; /* the machines (PCB) that left the race on the way */
   int vs_left_n, vs_left_t, vs_forfeit; /* how many left; frames of the latest one's notice; the round ended by all the others leaving */
   char vs_left_msg[96];
+  int vs_challenger;
+  float vs_challenger_t;
 } G;
 /* whether the camera the picture is drawn from is the chase one (the view the last arcade step read: G.camera is the player's press, which a frame in two (120 Hz) comes before the step that moves the camera, and the car, its halos and the reflections were drawn for the new view from the old one) */
 #define CAM_CHASE() (G.car.view == CAR_VIEW_BEHIND)
@@ -1616,6 +1619,8 @@ static int options_load(void) {
   if (n >= 3 && fscanf(f, " mirrorfar %d", &bf) == 1 && bf >= 0 && bf < MENU_BMS) G.menu.bm_far = bf;
   int of = 1; /* (SPEED CAMERA FLASH, after it: on unless the file says otherwise) */
   if (n >= 3 && fscanf(f, " orvisflash %d", &of) == 1) G.menu.orvis_on = of != 0;
+  int ms = 0; /* (VOLUME > MENU SONG: 0 3DX+, 1 3DX, 2 Maxi 3, 3 Maxi 2) */
+  if (n >= 3 && fscanf(f, " menusong %d", &ms) == 1 && ms >= 0 && ms < 4) G.menu.menu_song = ms;
   fclose(f);
   if (n < 3) return 0;
   G.menu.aa_mode = have_g2 && g2[0] >= 0 && g2[0] <= 2 ? g2[0] : hq[5] ? 2 : 1;
@@ -1634,8 +1639,8 @@ static int options_load(void) {
 }
 
 static void options_save(void) {
-  static int last[102] = { -1 };
-  int now[102] = { G.menu.gyro, G.menu.gyro_sens, G.menu.over_on, G.menu.sharp_on, G.menu.pedal_slide, G.menu.ao_on,
+  static int last[103] = { -1 };
+  int now[103] = { G.menu.gyro, G.menu.gyro_sens, G.menu.over_on, G.menu.sharp_on, G.menu.pedal_slide, G.menu.ao_on,
                   G.menu.bm_on, G.menu.hd_tex, G.menu.bloom_on, G.menu.ssao_on, G.menu.wet_on, G.menu.paint_on,
                   G.menu.aa4, G.menu.hires };
   for (int g = 0; g < 3; ++g)
@@ -1669,6 +1674,7 @@ static void options_save(void) {
   now[94] = G.menu.vol[6];
   now[95] = G.menu.vol[7];
   now[96] = G.menu.fog_lv, now[97] = G.menu.blur_pct, now[98] = G.menu.roof_fov, now[99] = G.menu.glow_on, now[100] = G.menu.bm_far, now[101] = G.menu.orvis_on;
+  now[102] = G.menu.menu_song;
   now[12] = G.menu.aa_mode == 2; /* (the option line's 4X, as it was) */
   if (G.options_global && !memcmp(now, last, sizeof now)) return;
   char path[1100];
@@ -1723,6 +1729,7 @@ static void options_save(void) {
   fprintf(f, "glow %d\n", now[99]);
   fprintf(f, "mirrorfar %d\n", now[100]);
   fprintf(f, "orvisflash %d\n", now[101]);
+  fprintf(f, "menusong %d\n", now[102]);
   fclose(f);
   memcpy(last, now, sizeof last);
   G.options_global = 1;
@@ -2283,6 +2290,7 @@ int app_init(const char *data_dir, int fb_width, int fb_height, float screen_w, 
   G.fb_w = fb_width;
   G.fb_h = fb_height;
   graphics_load(data_dir); /* (the texture filtering: save_dir/graphics, before the programs are built) */
+  steam_p2p_available(); /* initialize Steam early so the overlay can hook if not already loaded */
   if (render_init() != 0 || hud_gl_init() != 0) {
     snprintf(G.error, sizeof G.error, "shader setup failed");
     return -1;
@@ -4141,7 +4149,7 @@ static int story_epilogue_start(const car_race *race) {
  * what both ends must compute alike for a race to stay in sync (the physics and car code the packets feed, the start, the track and ramp choice). A look,
  * a menu, an option, a fix that stays on one machine does not touch it. Bump it by one in the commit that makes such a change, and say why in the log
  * of docs/VERSUS.md "Protocol versions". The static asserts below hold the wire's own numbers: one that fails means the wire changed, so bump this. */
-#define VS_BUILD 174
+#define VS_BUILD 175
 /* and the car's special colour (menu ccolor: 0 its own) */
 #define VS_PROFILE_CC 21
 #define VS_PROFILE 22
@@ -4419,6 +4427,10 @@ static void vs_last_set(const char *why) {
   fprintf(stderr, "versus: last attempt: %s\n", vs_last);
 }
 
+static int vs_steam; /* this game's transport is Steam P2P: hosting (no router port opened) or joined (through steam_p2p.c's loopback bridge) */
+static uint64_t steam_pend;  /* an invite accepted in Steam, to join when the ONLINE screen is up */
+static double steam_pend_t;
+
 static void net_info_fill(menu_state *m) {
   const net_lobby *l = net_lobby_now();
   char ip[16] = "", stats[96];
@@ -4429,7 +4441,8 @@ static void net_info_fill(menu_state *m) {
   log_mask_ip(ip, shown);
   snprintf(m->net_lines[1], sizeof m->net_lines[1], "YOUR ADDRESS: %s", ip[0] ? shown : "UNKNOWN");
   int k = 2; /* (the lines after these two are packed: a line with nothing to say is left out, not shown as "not hosting") */
-  if (m->vs.hosting) snprintf(m->net_lines[k++], sizeof m->net_lines[0], "%s ON UDP PORT %d", m->vs.invite[0] ? "HOSTING ONLINE" : "HOSTING ON THE LAN", vs_host_port());
+  if (m->vs.hosting && vs_steam) snprintf(m->net_lines[k++], sizeof m->net_lines[0], "HOSTING ONLINE WITH STEAM P2P (NO PORT OPENED)");
+  else if (m->vs.hosting) snprintf(m->net_lines[k++], sizeof m->net_lines[0], "%s ON UDP PORT %d", m->vs.invite[0] ? "HOSTING ONLINE" : "HOSTING ON THE LAN", vs_host_port());
   if (net_is_open() && l->connected) {
     double rtt = net_rtt_ms();
     if (rtt >= 0) snprintf(m->net_lines[k++], sizeof m->net_lines[0], "CONNECTED WITH %d PLAYERS. PING TO HOST: %.0f MS", l->n, rtt);
@@ -4464,6 +4477,12 @@ static void vs_off(void) {
   net_close();
   vs_host_close();
   nat_close();
+  steam_p2p_leave();
+  steam_p2p_host_stop();
+  vs_steam = 0;
+  G.menu.vs.steam = 0;
+  G.menu.vs.steam_invite = 0;
+  G.menu.vs.show_udp = 0;
   net_scan(0, 0);
   G.menu.vs.hosting = 0;
   G.menu.vs.invite[0] = G.menu.vs.addr[0] = G.menu.vs.natnote[0] = 0;
@@ -4482,6 +4501,19 @@ static void vs_host_start(int online) {
   G.menu.vs.hosting = 1;
   G.menu.vs.state = MENU_VS_CONNECTING;
   fprintf(stderr, "versus: hosting a game on port %d as %08x\n", vs_host_port(), G.vs_id);
+}
+
+/* join a game over Steam P2P: the bridge's loopback port is this app's client's "server" (net.c is unchanged). 1 on success */
+static int vs_steam_join(uint64_t host) {
+  int port = 0;
+  if (!steam_p2p_available() || steam_p2p_join(host, &port) != 0) return 0;
+  if (net_open("127.0.0.1", port, G.vs_id) != 0) {
+    steam_p2p_leave();
+    return 0;
+  }
+  vs_steam = 1;
+  G.menu.vs.steam = 1;
+  return 1;
 }
 
 /* the games nearby, while nothing is joined: the LAN's answers */
@@ -4519,7 +4551,7 @@ static void vs_area(menu_state *m, const net_lobby *l, double now) {
   int host = l->me == l->host;
   if (m->screen == MENU_VS && m->vs.state == MENU_VS_LOBBY && !m->vs.area_go && !host && l->host < m->vs.n) {
     int st = menu_vs_status_plain(l->player[l->host].status, NULL);
-    if (st >= MENU_VS_CHOOSING && st < MENU_VS_FINAL) m->vs.area_go = 1;
+    if (st != MENU_VS_READY && st != MENU_VS_TA && st >= MENU_VS_CHOOSING && st < MENU_VS_FINAL) m->vs.area_go = 1;
   }
   if (m->screen != MENU_VS_AREA) {
     G.vs_area_at = 0;
@@ -4638,11 +4670,17 @@ static void vs_tune(menu_state *m, const net_lobby *l, double now) {
 }
 
 static int vsaway_done; /* (the MT3DX_VSAWAY test's trip is over) */
+static int vs_all_others_ready_for_ta(const menu_state *m);
+static void vs_challenger_start(void);
 static void vs_menu(void) {
   menu_state *m = &G.menu;
   double now = now_ms() * 1e-3;
   char name[NET_NAME + 1];
   vs_name(name, sizeof name);
+  steam_p2p_pump(); /* (Steam's callbacks, the bridge; nothing if Steam was never started) */
+  { uint64_t sid;
+    if (steam_p2p_take_join_request(&sid)) steam_pend = sid, steam_pend_t = now; /* (a friend's invite accepted in Steam) */
+  }
   if (m->vs.away) m->vs.ready = 0; /* (out at the lobby's CHANGE CAR or CUSTOMIZE CAR: the game kept, NOT READY till back) */
   if (m->screen != MENU_VS && m->screen != MENU_VS_AREA && m->screen != MENU_VS_MATCH && m->screen != MENU_VS_STAR && !m->vs.away &&
       !(m->screen == MENU_BGM && m->vs.day) && !(m->screen == MENU_SETTING && m->vs.tuning)) { /* left the screen */
@@ -4650,6 +4688,23 @@ static void vs_menu(void) {
     if (net_is_open() || vs_host_is_open() || m->vs.n_found) vs_off();
     m->vs.state = MENU_VS_OFF, m->vs.n = 0;
     return;
+  }
+  if (m->screen == MENU_VS && m->vs.kind == MENU_VS_NET) {
+    steam_p2p_available(); /* (started once, here: an invite can arrive while this screen is up) */
+    if (steam_pend && now - steam_pend_t > 120.0) steam_pend = 0; /* (an old invite is not followed) */
+    if (steam_pend && m->vs.state == MENU_VS_OFF && !m->vs.connect && !m->vs.join) {
+      uint64_t sid = steam_pend;
+      steam_pend = 0;
+      m->vs.note[0] = 0;
+      G.vs_asked = now;
+      if (vs_steam_join(sid)) {
+        m->vs.state = MENU_VS_CONNECTING;
+        fprintf(stderr, "versus: joining a friend's game through Steam P2P as %08x\n", G.vs_id);
+      } else {
+        snprintf(m->vs.note, sizeof m->vs.note, "COULD NOT JOIN: IS STEAM RUNNING?");
+        vs_last_set("STEAM NOT AVAILABLE");
+      }
+    }
   }
   if (m->vs.tuning && m->vs.state == MENU_VS_OFF) { /* (its game gone under the HP screen) */
     menu_vs_tune_close(m);
@@ -4703,14 +4758,30 @@ static void vs_menu(void) {
       m->vs.state = MENU_VS_OFF;
     } else if (c == 2) { /* host online: the game here, the router asked to open its port */
       vs_host_start(1);
-      if (vs_host_is_open()) nat_open(vs_host_port());
+      if (vs_host_is_open()) {
+        nat_open(vs_host_port()); /* always open UDP/NAT so Android/Pi/UDP clients can join alongside Steam P2P */
+        if (steam_p2p_available() && steam_p2p_host_start(vs_host_port(), G.vs_id) == 0) {
+          vs_steam = 1;
+          m->vs.steam = 1;
+          fprintf(stderr, "versus: hosting online with Steam P2P + UDP port %d\n", vs_host_port());
+        }
+      }
     } else if (m->vs.kind != MENU_VS_NET) {
       vs_host_start(0);
     } else {
       char tip[16];
       int tport = NET_PORT;
       vs_ip_save();
-      if (net_room_parse(m->vs.ip, tip, &tport) == 0 && net_open(tip, tport, G.vs_id) == 0) {
+      uint64_t sid = 0;
+      if (steam_p2p_parse_id(m->vs.ip, &sid) == 0) { /* 17 digits: the host's SteamID */
+        if (vs_steam_join(sid)) {
+          m->vs.state = MENU_VS_CONNECTING;
+          fprintf(stderr, "versus: connecting through Steam P2P as %08x\n", G.vs_id);
+        } else {
+          snprintf(m->vs.note, sizeof m->vs.note, "STEAM CODES NEED THE STEAM CLIENT RUNNING (PC, LINUX, MAC)");
+          vs_last_set("STEAM NOT AVAILABLE");
+        }
+      } else if (net_room_parse(m->vs.ip, tip, &tport) == 0 && net_open(tip, tport, G.vs_id) == 0) {
         m->vs.state = MENU_VS_CONNECTING;
         char shown[24];
         log_mask_ip(tip, shown); /* (a server or a friend's public address stays out of the log) */
@@ -4738,8 +4809,21 @@ static void vs_menu(void) {
       }
     }
   }
+  if (m->vs.steam_invite) {
+    m->vs.steam_invite = 0;
+    int ir = steam_p2p_invite();
+    if (ir == -2) snprintf(m->vs.note, sizeof m->vs.note, "STEAM OVERLAY DISABLED: INVITE FROM FRIENDS LIST");
+    else if (ir != 0) snprintf(m->vs.note, sizeof m->vs.note, "COULD NOT OPEN STEAM INVITE DIALOG");
+  }
   if (vs_host_is_open()) vs_host_poll(now, name);
-  if (vs_host_is_open() && m->vs.kind == MENU_VS_NET) { /* (an online game: the room code, and how the router took it) */
+  if (vs_host_is_open() && m->vs.kind == MENU_VS_NET && vs_steam && !m->vs.show_udp) { /* (hosting with Steam + UDP: SteamID view) */
+    char sid[24];
+    snprintf(sid, sizeof sid, "%llu", (unsigned long long)steam_p2p_my_id());
+    if (strlen(sid) == 17) snprintf(m->vs.invite, sizeof m->vs.invite, "%.5s-%.5s-%s", sid, sid + 5, sid + 10);
+    else m->vs.invite[0] = 0;
+    snprintf(m->vs.addr, sizeof m->vs.addr, "STEAM P2P + UDP PORT %d", vs_host_port());
+    snprintf(m->vs.natnote, sizeof m->vs.natnote, "PC: STEAM INVITE | ANDROID: CLICK UDP CODE");
+  } else if (vs_host_is_open() && m->vs.kind == MENU_VS_NET) { /* (UDP room code + IP:port view) */
     const nat_info *ni = nat_status();
     snprintf(m->vs.natnote, sizeof m->vs.natnote, "%s", ni->note);
     if (ni->state == NAT_READY && ni->ip[0]) {
@@ -4806,19 +4890,26 @@ static void vs_menu(void) {
       }
       m->vs.racing[i] = pl->status == 1 || pl->status == MENU_VS_LOADED;
       m->vs.ready_of[i] = pl->status == MENU_VS_READY;
+      m->vs.ta_of[i] = pl->status == MENU_VS_TA;
       /* the area vote's (menu_vs_status) */
       int host_card = -1, st = menu_vs_status_plain(pl->status, &host_card);
       /* the host's later statuses name the area it chose: a machine that missed the result's brief one has it from them */
       if (i == l->host && i != l->me && host_card >= 0 && m->vs.area_final < 0) m->vs.area_final = host_card;
-      m->vs.other_vote[i] = st == MENU_VS_READY ? -1 : st >= MENU_VS_CHOOSING && st < MENU_VS_VOTED ? 0 : st >= MENU_VS_VOTED && st < MENU_VS_OMAKASE ? 1
+      m->vs.other_vote[i] = st == MENU_VS_READY || st == MENU_VS_TA ? -1 : st >= MENU_VS_CHOOSING && st < MENU_VS_VOTED ? 0 : st >= MENU_VS_VOTED && st < MENU_VS_OMAKASE ? 1
                             : st >= MENU_VS_OMAKASE && st < MENU_VS_FINAL ? 2 : st >= MENU_VS_FINAL && st < MENU_VS_DAY ? 1 : -1;
-      m->vs.other[i] = st == MENU_VS_READY ? 0 : st >= MENU_VS_FINAL ? st - MENU_VS_FINAL : st >= MENU_VS_OMAKASE ? st - MENU_VS_OMAKASE
+      m->vs.other[i] = st == MENU_VS_READY || st == MENU_VS_TA ? 0 : st >= MENU_VS_FINAL ? st - MENU_VS_FINAL : st >= MENU_VS_OMAKASE ? st - MENU_VS_OMAKASE
                        : st >= MENU_VS_VOTED ? st - MENU_VS_VOTED : st - MENU_VS_CHOOSING;
       /* and the time zone vote's */
       m->vs.other_day[i] = st >= MENU_VS_DAY && st < MENU_VS_DAY_VOTED ? 0 : st >= MENU_VS_DAY_VOTED && st < MENU_VS_LOADED ? 1
                            : st >= MENU_VS_DAY_OMAKASE && st < MENU_VS_DAY_OMAKASE + 2 ? 2 : -1;
       m->vs.other_zone[i] = (st - MENU_VS_DAY) & 1;
     }
+    int any_ta = m->vs.away == 3;
+    for (int i = 0; i < m->vs.n; ++i) any_ta |= m->vs.ta_of[i];
+    int any_mism = 0;
+    for (int i = 0; i < m->vs.n; ++i) any_mism |= m->vs.mismatch[i];
+    if (m->vs.me == m->vs.host && (!any_ta || any_mism)) m->vs.ready = 0;
+    if (!G.vs_challenger && !G.vs_closed && vs_all_others_ready_for_ta(m)) vs_challenger_start();
     vs_area(m, l, now);
     vs_day(m, l, now);
     vs_tune(m, l, now);
@@ -5151,6 +5242,95 @@ static void vs_closed_draw(void) {
   hud_ui_end();
 }
 
+#define VS_CHALLENGER_LEN 2.25f
+static int vs_all_others_ready_for_ta(const menu_state *m) {
+  if (m->vs.state != MENU_VS_LOBBY || m->vs.away != 3 || m->vs.n < 2) return 0;
+  int non_ta = 0;
+  for (int i = 0; i < m->vs.n; ++i) {
+    if (m->vs.mismatch[i] || m->vs.racing[i]) return 0;
+    int in_ta = (i == m->vs.me) ? 1 : m->vs.ta_of[i];
+    if (in_ta) continue;
+    non_ta++;
+    if (!m->vs.ready_of[i]) return 0;
+  }
+  return non_ta >= 1;
+}
+static int vs_challenger_anim(void) {
+  int a = anm_find("menu_layout_challenger");
+  if (a < 0) a = anm_find("cons_use_buyin");
+  return a;
+}
+static float vs_challenger_len(void) {
+  int nf = anm_frames(vs_challenger_anim());
+  return nf > 0 ? (float)nf / 60.0f : VS_CHALLENGER_LEN;
+}
+static void vs_challenger_start(void) {
+  G.vs_challenger = 1;
+  G.vs_challenger_t = 0.0f;
+  int a = vs_challenger_anim();
+  if (a >= 0) anm_preload(a);
+  if (snd_has_effect("challeng")) {
+    snd_effect("challeng", 1.5f);
+    if (snd_has_effect("challeng2")) snd_effect("challeng2", 1.3f);
+  } else {
+    snd_effect("approach2", 1.5f);
+    snd_effect("turning3_cutin", 1.2f);
+  }
+  fprintf(stderr, "versus: NEW CHALLENGER! returning from solo TA to lobby\n");
+}
+static void vs_challenger_draw(void) {
+  float t = G.vs_challenger_t;
+  float len = vs_challenger_len();
+  float w = G.hud.screen_w, h = G.hud.screen_h;
+  float in_a = t < 0.15f ? t / 0.15f : 1.0f;
+  float out_white = t > len - 0.25f ? (t - (len - 0.25f)) / 0.25f : 0.0f;
+  if (out_white > 1.0f) out_white = 1.0f;
+  int a = vs_challenger_anim();
+  int nf = anm_frames(a);
+  if (a >= 0 && nf > 0) {
+    int f = (int)(t * 60.0f);
+    if (f < 0) f = 0;
+    if (f >= nf) f = nf - 1;
+    hud_ui_begin(w, h);
+    hud_ui_rect(0, 0, w, h, 0, 0, 0, 0.45f * in_a);
+    hud_ui_end();
+    anm_draw(a, f, 1.0f);
+    if (out_white > 0.0f) {
+      hud_ui_begin(w, h);
+      hud_ui_rect(0, 0, w, h, 1, 1, 1, out_white);
+      hud_ui_end();
+    }
+    return;
+  }
+  float flash = t < 0.08f ? 0.95f : t < 0.16f ? 0.25f : t < 0.26f ? 0.90f : t < 0.60f ? 0.90f * (1.0f - (t - 0.26f) / 0.34f) : 0.0f;
+  hud_ui_begin(w, h);
+  hud_ui_rect(0, 0, w, h, 0, 0, 0, 0.58f * in_a);
+  if (t < 0.85f) {
+    float ba = t < 0.35f ? 0.95f : (0.85f - t) / 0.50f;
+    float cx = w * 0.5f, cy = h * 0.5f;
+    /* left & right jagged thunderstrike bolts */
+    hud_ui_tri(cx - 320, 0, cx - 180, cy - 40, cx - 230, cy - 10, 0.85f, 0.95f, 1.0f, ba);
+    hud_ui_tri(cx - 180, cy - 40, cx - 230, cy - 10, cx - 90, cy + 50, 1.0f, 0.95f, 0.65f, ba);
+    hud_ui_tri(cx + 320, 0, cx + 180, cy - 40, cx + 230, cy - 10, 0.85f, 0.95f, 1.0f, ba);
+    hud_ui_tri(cx + 180, cy - 40, cx + 230, cy - 10, cx + 90, cy + 50, 1.0f, 0.95f, 0.65f, ba);
+  }
+  float bh = 136.0f * in_a, by = 0.5f * h - 0.5f * bh;
+  hud_ui_rect(0, by, w, bh, 0.04f, 0.04f, 0.07f, 0.90f * in_a);
+  hud_ui_rect(0, by, w, 4.0f, 1.0f, 0.55f, 0.1f, 0.95f * in_a);
+  hud_ui_rect(0, by + bh - 4.0f, w, 4.0f, 1.0f, 0.55f, 0.1f, 0.95f * in_a);
+  if (t >= 0.08f) {
+    const char *title = "NEW CHALLENGER!";
+    const char *sub = "ALL PLAYERS READY - RETURNING TO LOBBY...";
+    float px1 = fminf(5.5f, (w - 80.0f) / hud_ui_text_width(title, 1.0f));
+    float px2 = fminf(2.4f, (w - 80.0f) / hud_ui_text_width(sub, 1.0f));
+    hud_ui_text(title, 0.5f * (w - hud_ui_text_width(title, px1)), 0.5f * h - 38.0f, px1, 1.0f, 0.78f, 0.2f, 1.0f);
+    hud_ui_text(sub, 0.5f * (w - hud_ui_text_width(sub, px2)), 0.5f * h + 22.0f, px2, 1.0f, 1.0f, 1.0f, 0.9f);
+  }
+  float wa = fmaxf(flash, out_white);
+  if (wa > 0.0f) hud_ui_rect(0, 0, w, h, 1, 1, 1, wa);
+  hud_ui_end();
+}
+
 static void menu_frame(float dt, double frame_start) {
   records_poll(); /* (a file put in the records folder with the game running) */
   glViewport(0, 0, G.fb_w, G.fb_h);
@@ -5159,6 +5339,15 @@ static void menu_frame(float dt, double frame_start) {
   G.vs_race = 0;
   G.vs_closed = 0;
   vs_menu();
+  if (G.vs_challenger) {
+    G.vs_challenger_t += dt > 0.0f && dt < 0.25f ? dt : (1.0f / 60.0f);
+    if (G.vs_challenger_t >= vs_challenger_len()) {
+      G.vs_challenger = 0;
+      G.vs_challenger_t = 0.0f;
+      snd_quiet();
+      menu_vs_away_done(&G.menu, 0);
+    }
+  }
   /* a versus on its way: the race's course loads under the versus screen's NOW LOADING */
   int vs_load = (G.menu.screen == MENU_VS || G.menu.screen == MENU_VS_MATCH) && G.menu.vs.state == MENU_VS_LOADING;
   /* the time zone select's card, once it stays at rest a moment (or is chosen), picks the map
@@ -5561,6 +5750,7 @@ static void menu_frame(float dt, double frame_start) {
   G.load_wait = has3d && waiting;
   if (G.menu.screen != MENU_COURSE && G.menu.screen != MENU_TEN_COURSE && G.menu.screen != MENU_VS_AREA) G.mini_shown = NULL;
   menu_draw(&G.menu, G.hud.screen_w, G.hud.screen_h, has3d ? menu_draw3d : NULL, &scene, mini_draw);
+  if (G.vs_challenger) vs_challenger_draw();
   if (G.edge > 0 && !menu_photo_bg() && !anm_wide_drawn()) wide_sides();
   if (!G.loader) load_step(frame_start);
 }
@@ -6053,6 +6243,10 @@ static float frame_time(float dt) {
 }
 
 static void app_frame_body(float dt) {
+  steam_p2p_pump(); /* pump Steam callbacks & overlay every frame */
+  { uint64_t sid;
+    if (steam_p2p_take_join_request(&sid)) steam_pend = sid, steam_pend_t = now_ms() * 1e-3;
+  }
   net_log_force(G.menu.net_log);
   hud_set_ping(G.menu.net_ping);
   if (G.menu.screen == MENU_NETWORK && G.in_menu && !(G.menu.t % 30)) net_info_fill(&G.menu); /* (the network options' lines, twice a second) */
@@ -6113,6 +6307,7 @@ static void app_frame_body(float dt) {
     unsigned char profile[VS_PROFILE];
     vs_name(name, sizeof name);
     vs_profile(profile);
+    steam_p2p_pump(); /* (the Steam bridge carries this race's packets too) */
     /* (a host relays the others' packets all through it too) */
     if (vs_host_is_open()) vs_host_poll(now_ms() * 1e-3, name);
     net_poll(now_ms() * 1e-3, 1, name, profile, VS_PROFILE_LEN);
@@ -6125,6 +6320,55 @@ static void app_frame_body(float dt) {
          (G.car.race.state == CAR_RACE_RUN && G.car.race.countdown <= 0.0f && net_silence(now_ms() * 1e-3) > VS_GONE_RACE))) {
       G.vs_closed = 1;
       fprintf(stderr, "versus: the host %s\n", net_host_closed() ? "closed the game" : "went quiet");
+    }
+  }
+  /* solo TA while in a versus lobby: keep the lobby alive, track IN TA / READY, and watch for NEW CHALLENGER */
+  if (!G.vs_race && G.menu.vs.away == 3 && net_is_open()) {
+    double t = now_ms() * 1e-3;
+    char name[NET_NAME + 1];
+    unsigned char profile[VS_PROFILE_LEN];
+    vs_name(name, sizeof name);
+    vs_profile(profile);
+    steam_p2p_pump();
+    if (vs_host_is_open()) vs_host_poll(t, name);
+    net_poll(t, menu_vs_status(&G.menu), name, profile, VS_PROFILE_LEN);
+    if (!G.vs_closed && !G.vs_challenger && (net_host_closed() || (!vs_host_is_open() && net_silence(t) > VS_GONE))) {
+      G.vs_closed_msg = net_host_closed() ? "THE HOST CLOSED THE GAME" : "THE HOST LOST CONNECTION";
+      G.vs_closed = 1;
+    } else {
+      const net_lobby *l = net_lobby_now();
+      if (l->connected) {
+        G.menu.vs.n = l->n < MENU_VS_PLAYERS ? l->n : MENU_VS_PLAYERS;
+        G.menu.vs.me = l->me;
+        G.menu.vs.host = l->host;
+        for (int i = 0; i < G.menu.vs.n; ++i) {
+          const net_player *pl = &l->player[i];
+          G.menu.vs.mismatch[i] = i != l->me && !vs_same_build(pl);
+          G.menu.vs.racing[i] = pl->status == 1 || pl->status == MENU_VS_LOADED;
+          G.menu.vs.ready_of[i] = pl->status == MENU_VS_READY;
+          G.menu.vs.ta_of[i] = pl->status == MENU_VS_TA;
+        }
+        if (!G.vs_challenger && !G.vs_closed && vs_all_others_ready_for_ta(&G.menu)) vs_challenger_start();
+      }
+    }
+  }
+  if (G.vs_challenger) {
+    G.vs_challenger_t += dt > 0.0f && dt < 0.25f ? dt : (1.0f / 60.0f);
+    if (G.vs_challenger_t >= vs_challenger_len()) {
+      G.vs_challenger = 0;
+      G.vs_challenger_t = 0.0f;
+      G.paused = 0;
+      G.goal_hold = 0;
+      if (G.movie_len > 0) car_movie_end(), hud_demo_end(), G.movie_len = 0;
+      G.story_race = 0;
+      car_carry_gear(0);
+      snd_quiet();
+      hud_init(&G.hud, G.hud.screen_w, G.hud.screen_h);
+      menu_vs_away_done(&G.menu, 0);
+      G.in_menu = 1;
+      if (G.perf) fflush(G.perf);
+      menu_frame(0, frame_start);
+      return;
     }
   }
   /* the hang check: a race whose clock has not moved for VS_HANG seconds (it waits for a machine that is not coming), or that has heard nothing from the host
@@ -6141,6 +6385,9 @@ static void app_frame_body(float dt) {
   if (G.vs_closed && ++G.vs_closed > VS_CLOSED_NOTICE) {
     vs_off();
     G.vs_closed = 0;
+    G.menu.vs.away = 0;
+    G.vs_challenger = 0;
+    G.vs_challenger_t = 0.0f;
     G.paused = 0;
     snd_quiet();
     hud_init(&G.hud, G.hud.screen_w, G.hud.screen_h);
@@ -6905,6 +7152,7 @@ static void app_frame_body(float dt) {
   hud_white(&G.hud, ten_white_alpha());
   if (G.vs_closed) vs_closed_draw();
   if (G.vs_left_t) vs_left_draw();
+  if (G.vs_challenger) vs_challenger_draw();
   SEG_END(SEG_HUD);
 #undef SEG_END
   /* now and then, in a frame that is slow anyway (its render, or the frame before it, which
@@ -6942,7 +7190,8 @@ static void app_frame_body(float dt) {
   if (G.paused) {
     menu_pause_draw(&G.menu);
     if (G.vs_closed) vs_closed_draw();
-  if (G.vs_left_t) vs_left_draw();
+    if (G.vs_left_t) vs_left_draw();
+    if (G.vs_challenger) vs_challenger_draw();
     return;
   }
   perf_frame(dt, steps, t1 - t0, now_ms() - t1, warmed, &G.rp);
@@ -6960,6 +7209,7 @@ const char *app_save_folder(void) { return G.save_dir; }
 /* the game closing: the versus off, and the server address typed or saved for the next time forgotten (a room code or an address that stays in the field) */
 void app_vs_leave(void) {
   vs_off();
+  steam_p2p_shutdown();
   char path[1200];
   snprintf(path, sizeof path, "%s/vs_server", G.save_dir);
   remove(path);

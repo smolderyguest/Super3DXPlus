@@ -37,6 +37,8 @@ void snd_menu(int which);
  * (the one-shot table's: 1 the front end's usual): the story movies' shows' sounds, the dress-up
  * part worn's parts_equip and tuning, the class-up's levelup */
 void snd_effect(const char *wav, float vol);
+/* Non-zero if the named one-shot WAV was loaded at init. */
+int snd_has_effect(const char *wav);
 /* Silences a one-shot of that file that is still sounding (the race's alarm and glint at the goal). */
 void snd_stop_effect(const char *wav);
 /* A looped front-end sound (SND_TUNING_BAR) on from its start, or off. */

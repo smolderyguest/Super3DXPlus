@@ -1342,12 +1342,26 @@ static const char *bgm_file(const menu_state *m, int line) {
 }
 
 /* mseqEntry plays emBgmType 0x5e through the car select, mseqPlay 0x5f from the mode select on */
-#define MUSIC_ENTRY "wm3DX_P_sys_01_ent"
-#define MUSIC_SELECT "wm3DX_P_sys_02_sel"
+#define MENU_SONGS 4
+static const char *const MENU_SONG_NAME[MENU_SONGS] = { "DEFAULT (MAXI3DX+)", "MAXI3DX", "MAXI3", "CUSTOM" };
+static const char *const MENU_ENTRY_FILE[MENU_SONGS] = { "wm3DX_P_sys_01_ent", "wm3DX_sys_01_ent", "sys_01", "entry" };
+static const char *const MENU_SELECT_FILE[MENU_SONGS] = { "wm3DX_P_sys_02_sel", "wm3DX_sys_02_sel", "sys_02", "select" };
+static const char *menu_entry_bgm(const menu_state *m) {
+  int s = m->menu_song >= 0 && m->menu_song < MENU_SONGS ? m->menu_song : 0;
+  return MENU_ENTRY_FILE[s];
+}
+static const char *menu_select_bgm(const menu_state *m) {
+  int s = m->menu_song >= 0 && m->menu_song < MENU_SONGS ? m->menu_song : 0;
+  return MENU_SELECT_FILE[s];
+}
 /* clRaceThread::result2 plays 0x6d (maxi3/sys_04, looped) with clTaResult or clTaTimeUp */
 /* one array: main.m tells tracks apart by pointer, and the result music goes on from the race
  * into the menus */
-static const char MUSIC_RESULT[] = "sys_04";
+static const char *const MENU_RESULT_FILE[MENU_SONGS] = { "sys_04", "sys_04", "sys_04", "result" };
+static const char *menu_result_bgm(const menu_state *m) {
+  int s = m->menu_song >= 0 && m->menu_song < MENU_SONGS ? m->menu_song : 0;
+  return MENU_RESULT_FILE[s];
+}
 /* the story ending's (seqRaceEnding: getBgm of select 111, emBgmType 54 maxi3/sys_05), from
  * its frame 150 (clRaceThread::race resumeStream) till the skip's or 9420's fade out (120) */
 static const char MUSIC_ENDING[] = "sys_05";
@@ -1435,7 +1449,7 @@ const char *menu_bgm(const menu_state *m, int racing) {
   /* result2 stops the race's song as the race ends; clRaceThread::run only after the select's
    * last period, the song plays on into the next */
   if (m->ending == 2) return racing && m->ending_t >= 150 && m->ending_t < MENU_ENDING_SKIP + 120 ? MUSIC_ENDING : NULL;
-  if (racing && m->finish && m->finish_story != 3) return m->finish > m->finish_wait ? MUSIC_RESULT : NULL;
+  if (racing && m->finish && m->finish_story != 3) return m->finish > m->finish_wait ? menu_result_bgm(m) : NULL;
   if (racing || (m->screen == MENU_PRE && m->pre_quiet)) return m->song > 0 ? bgm_file(m, m->song) : NULL;
   if (m->screen == MENU_VOLUME && m->music_test > 0 && m->music_test < MUSIC_TESTS) return MUSIC_TEST[m->music_test].file; /* (MUSIC TEST) */
   /* the time zone and BGM select: the line highlighted is heard as it is chosen (as MUSIC TEST; the arcade kept the select music on): a song
@@ -1449,7 +1463,7 @@ const char *menu_bgm(const menu_state *m, int racing) {
   /* the pre-race tune check keeps the music of the screen it came from: none after
    * the time attack's BGM choice (mseqTimeAttack stops it), else the select music on */
   if (m->screen == MENU_SETTING && m->tune_confirm)
-    return m->music ? MUSIC_SELECT : MUSIC_ENTRY; /* (the time attack's too: it plays through this check and stops with the race's start) */
+    return m->music ? menu_select_bgm(m) : menu_entry_bgm(m); /* (the time attack's too: it plays through this check and stops with the race's start) */
   if (m->screen < MENU_START) return NULL; /* the attract loop: its movies have their own sound */
   /* the music stops as the race loads (the pre-race check, the HP screen, comes before) */
   if (m->screen == MENU_PRE) return NULL;
@@ -1459,9 +1473,9 @@ const char *menu_bgm(const menu_state *m, int racing) {
   if (!m->dress_free && (m->screen == MENU_ST_TUNE || m->screen == MENU_TG_GET || m->screen == MENU_TG_AERO || m->screen == MENU_TG_PART ||
       m->screen == MENU_TG_WHEEL || m->screen == MENU_TG_VINYL || m->screen == MENU_TG_WEAR || m->screen == MENU_LVUP || m->screen == MENU_SHOGO ||
       m->screen == MENU_ST_EFF || m->screen == MENU_MILAGE || m->screen == MENU_VS_STAR || m->screen == MENU_POEM || m->screen == MENU_BONUS))
-    return MUSIC_RESULT;
-  if (m->dress_free) return MUSIC_ENTRY;
-  return m->music ? MUSIC_SELECT : MUSIC_ENTRY;
+    return menu_result_bgm(m);
+  if (m->dress_free) return menu_entry_bgm(m);
+  return m->music ? menu_select_bgm(m) : menu_entry_bgm(m);
 }
 
 /* the cards' layout: a versus' its own (menu_layout_yn_day_vs: higher, the players' dots under) */
@@ -2932,19 +2946,21 @@ static void draw_hudopt(const menu_state *m, int clock, int bars, float screen_w
 /* ---- the volume mixer (MENU_VOLUME, from the OPTION screen's VOLUME key): overall, the car's sounds (engine, turbo, tyres, wall, crashes),
  * the music and the effects (the menus'); each in tenths. Up and down the rows, left and right the level (a tap on the bar sets it), back
  * leaves. ---- */
-#define VOL_ROWS 9 /* (the levels, then MUSIC TEST) */
+#define VOL_ROWS 10 /* (the levels, then MUSIC TEST, then MENU SONG) */
 #define VOL_LEVELS 8
 #define VOL_TEST 8
-static const char *const VOL_NAME[VOL_ROWS] = { "OVERALL", "CAR SOUNDS", "MUSIC", "SOUND EFFECTS", "ENGINE", "TURBO", "TRAFFIC", "TIRES", "MUSIC TEST" };
+#define VOL_MENU_SONG 9
+static const char *const VOL_NAME[VOL_ROWS] = { "OVERALL", "CAR SOUNDS", "MUSIC", "SOUND EFFECTS", "ENGINE", "TURBO", "TRAFFIC", "TIRES", "MUSIC TEST", "MENU SONG" };
 static const char *const VOL_NOTE[VOL_ROWS] = { "MASTER AUDIO LEVEL", "ENGINE, TURBO, TIRES, CRASHES, ETC",
                                                 "MUSIC PLAYED IN BOTH THE MENUS AND RACES", "INTERACTIVE SOUNDS PLAYED IN MENUS",
                                                 "ENGINE AND EXHAUST LEVEL (100% = ARCADE)",
                                                 "TURBO WHINE LEVEL (100% = ARCADE)",
                                                 "THE TRAFFIC CARS' ENGINES (100% = ARCADE)",
                                                 "TIRE AND BRAKE SQUEAL (100% = ARCADE)",
-                                                "LEFT / RIGHT: PLAY ANY OF THE GAME'S SONGS HERE" };
-#define VOL_Y0 118.0f /* (640 x 480) */
-#define VOL_DY 31.0f /* (nine rows: 34 fitted eight) */
+                                                "LEFT / RIGHT: PLAY ANY OF THE GAME'S SONGS HERE",
+                                                "LEFT / RIGHT: CHOOSE MENU ENTRY, SELECT & RESULT THEME" };
+#define VOL_Y0 110.0f /* (640 x 480) */
+#define VOL_DY 28.0f /* (ten rows) */
 #define VOL_BAR_X 250.0f
 #define VOL_CELL 32.0f
 
@@ -2997,6 +3013,13 @@ static void volume_step(menu_state *m, const menu_in *in) {
     snd_menu(SND_CURSOR);
     return;
   }
+  if (in->dx && m->vol_row == VOL_MENU_SONG) {
+    m->menu_song = (m->menu_song + in->dx + MENU_SONGS) % MENU_SONGS;
+    m->music_test = 0;
+    m->garage_changed = 1;
+    snd_menu(SND_CURSOR);
+    return;
+  }
   if (in->dx) volume_set(m, m->vol_row, m->vol[m->vol_row] + in->dx);
 }
 
@@ -3011,10 +3034,10 @@ static void draw_volume(const menu_state *m, int clock, int bars, float screen_w
   for (int r = 0; r < VOL_ROWS; ++r) {
     float y = VOL_Y0 + VOL_DY * (float)r;
     int row_on = r == m->vol_row;
-    hud_ui_rect(0, (y - 16.0f) * k, 640.0f * k, 32.0f * k, 0, 0, 0, r & 1 ? 0.25f : 0.38f);
+    hud_ui_rect(0, (y - 14.0f) * k, 640.0f * k, 28.0f * k, 0, 0, 0, r & 1 ? 0.25f : 0.38f);
     if (row_on) {
-      hud_ui_rect(2.0f * k, (y - 16.0f) * k, 4.0f * k, 32.0f * k, 1.0f, 0.42f, 0.05f, 1.0f);
-      hud_ui_rect(2.0f * k, (y + 16.0f) * k, 636.0f * k, 2.0f, 1.0f, 0.42f, 0.05f, 0.85f);
+      hud_ui_rect(2.0f * k, (y - 14.0f) * k, 4.0f * k, 28.0f * k, 1.0f, 0.42f, 0.05f, 1.0f);
+      hud_ui_rect(2.0f * k, (y + 14.0f) * k, 636.0f * k, 2.0f, 1.0f, 0.42f, 0.05f, 0.85f);
     }
     hud_ui_text(VOL_NAME[r], 20.0f * k, (y - 8.0f) * k, 3.0f, 1, 1, 1, 1);
     if (r == VOL_TEST) { /* the song: < its title > (the title's picture drawn after the text, below) */
@@ -3024,6 +3047,15 @@ static void draw_volume(const menu_state *m, int clock, int bars, float screen_w
       hud_ui_text("<", VOL_BAR_X * k, (y - 8.0f) * k, 3.0f, 1, g, b, 1);
       if (pic < 0) hud_ui_text(MUSIC_TEST[m->music_test].name, (VOL_BAR_X + 24.0f) * k, (y - 8.0f) * k, 3.0f, 1, 1, 1, 1);
       const float right = pic >= 0 ? VOL_BAR_X + 24.0f + w + 12.0f : VOL_BAR_X + 24.0f + 15.0f * (float)strlen(MUSIC_TEST[m->music_test].name) + 12.0f;
+      hud_ui_text(">", (right < 600.0f ? right : 600.0f) * k, (y - 8.0f) * k, 3.0f, 1, g, b, 1);
+      continue;
+    }
+    if (r == VOL_MENU_SONG) {
+      const int s = m->menu_song >= 0 && m->menu_song < MENU_SONGS ? m->menu_song : 0;
+      const float g = row_on ? 0.75f : 1.0f, b = row_on ? 0.4f : 1.0f;
+      hud_ui_text("<", VOL_BAR_X * k, (y - 8.0f) * k, 3.0f, 1, g, b, 1);
+      hud_ui_text(MENU_SONG_NAME[s], (VOL_BAR_X + 24.0f) * k, (y - 8.0f) * k, 3.0f, 1, 1, 1, 1);
+      const float right = VOL_BAR_X + 24.0f + 15.0f * (float)strlen(MENU_SONG_NAME[s]) + 12.0f;
       hud_ui_text(">", (right < 600.0f ? right : 600.0f) * k, (y - 8.0f) * k, 3.0f, 1, g, b, 1);
       continue;
     }
@@ -5520,6 +5552,7 @@ static void free_drive_leave(menu_state *m, int white) {
   fprintf(stderr, "free drive: off\n");
 }
 
+static void vs_away_return(menu_state *m);
 static void back_from_race(menu_state *m, int white) {
   /* a story race goes back to the game mode select; one whose select runs a second race on
    * (menu_finish_story's next) to that race's title */
@@ -5533,6 +5566,11 @@ static void back_from_race(menu_state *m, int white) {
     m->pre_fade = m->finish_fade;
     m->t = 0;
     m->tap = m->key = m->key_held = m->back = m->leaving = 0;
+    return;
+  }
+  /* solo TA from the lobby exited via pause menu: back to the lobby */
+  if (m->vs.away == 3 && white) {
+    vs_away_return(m);
     return;
   }
   /* free drive over (its pause menu's EXIT): its game closed (app.c), back to the game mode select */
@@ -10648,7 +10686,7 @@ void menu_name_ascii(const menu_state *m, char *out, int n) {
 #define VS_ICON 107010
 #define VS_LINE 107020
 enum { VS_KEYS = 12, VS_CONNECT = VS_KEYS, VS_RAMP_L, VS_RAMP_R, VS_KM_L, VS_KM_R, VS_START, VS_HOSTNET /* (online: host a game here) */, VS_AUTO /* (a player's: ready by itself each round) */,
-       VS_GARAGE /* (in the lobby: CHANGE CAR) */, VS_CUSTOM /* (and CUSTOMIZE CAR) */, VS_BUTTONS };
+       VS_GARAGE /* (in the lobby: CHANGE CAR) */, VS_CUSTOM /* (and CUSTOMIZE CAR) */, VS_INVITE /* (Steam P2P: invite a friend) */, VS_CODE_MODE /* (toggle SteamID vs UDP room code) */, VS_TA /* (in the lobby: SOLO TA) */, VS_BUTTONS };
 #define VS_LEFT 60.0f
 #define VS_RIGHT 520.0f
 #define VS_RIGHT_W 460.0f
@@ -10674,9 +10712,12 @@ static void vs_button(const menu_state *m, int b, float r[4]) {
     { VS_LEFT, 568, 410, 44 },         /* AUTO READY */
     { VS_LEFT, 444, 200, 56 },         /* CHANGE CAR */
     { VS_LEFT + 210, 444, 200, 56 },   /* CUSTOMIZE CAR */
+    { VS_LEFT, 384, 200, 48 },         /* STEAM INVITE */
+    { VS_LEFT + 210, 384, 200, 48 },   /* STEAM / UDP CODE TOGGLE */
+    { VS_LEFT + 210, 512, 200, 56 },   /* SOLO TA */
   };
   memcpy(r, R[b - VS_KEYS], sizeof R[0]);
-  if (b == VS_CONNECT && m->vs.kind == MENU_VS_NET && m->vs.state == MENU_VS_OFF) r[2] = 200; /* (the address's CONNECT leaves room for HOST ONLINE) */
+  if (b == VS_CONNECT && ((m->vs.kind == MENU_VS_NET && m->vs.state == MENU_VS_OFF) || (m->vs.state == MENU_VS_LOBBY && !m->vs.area_go))) r[2] = 200; /* (the address's CONNECT leaves room for HOST ONLINE) */
 }
 
 /* a lobby row's name in the arcade's glyphs (from a build that sends them, a menu.bin with them) */
@@ -10704,7 +10745,8 @@ static int vs_visible(const menu_state *m, int b) {
   if (b < VS_KEYS && m->vs.state != MENU_VS_OFF) return 0;
   if (b < VS_KEYS && m->vs.kind != MENU_VS_NET && b >= m->vs.n_found) return 0;
   if (b == VS_HOSTNET) return m->vs.kind == MENU_VS_NET && m->vs.state == MENU_VS_OFF;
-  if (b == VS_GARAGE || b == VS_CUSTOM) return m->vs.state == MENU_VS_LOBBY && !m->vs.area_go; /* (anyone in the lobby) */
+  if (b == VS_INVITE || b == VS_CODE_MODE) return m->vs.kind == MENU_VS_NET && m->vs.hosting && m->vs.steam && !m->vs.area_go;
+  if (b == VS_GARAGE || b == VS_CUSTOM || b == VS_TA) return m->vs.state == MENU_VS_LOBBY && !m->vs.area_go; /* (anyone in the lobby) */
   if (b == VS_START || b == VS_AUTO) return m->vs.state == MENU_VS_LOBBY && (b == VS_START || m->vs.me != m->vs.host); /* (a player's READY takes the host's START's place) */
   if (b > VS_CONNECT && !vs_host(m)) return 0;
   return b != VS_RAMP_L && b != VS_RAMP_R; /* the area is voted (MENU_VS_AREA) */
@@ -10756,9 +10798,13 @@ static void vs_away_enter(menu_state *m, int kind) {
   m->vs.away = kind;
   m->vs.ready = 0;
   m->vs.focus = 0;
-  fprintf(stderr, "versus: %s from the lobby\n", kind == 1 ? "CHANGE CAR" : "CUSTOMIZE CAR");
+  fprintf(stderr, "versus: %s from the lobby\n", kind == 1 ? "CHANGE CAR" : kind == 2 ? "CUSTOMIZE CAR" : "SOLO TA");
   if (kind == 1) have_enter(m);
-  else selmenu_enter(m, SELMENU_CAR, 0);
+  else if (kind == 2) selmenu_enter(m, SELMENU_CAR, 0);
+  else {
+    m->game = MENU_GAME_TA;
+    car_select_enter(m, MENU_COURSE);
+  }
 }
 
 /* back in the lobby from it, ready again only with AUTO READY */
@@ -10766,11 +10812,18 @@ static void vs_away_return(menu_state *m) {
   const int kind = m->vs.away;
   m->vs.away = 0;
   m->carmenu = 0, m->trans_edit = 0, m->dress_free = 0;
+  m->deciding = 0, m->slide = 0, m->finish = 0;
   m->sel_menu = SELMENU_VS;
   go(m, MENU_VS);
   m->bars = 1;
+  if (kind == 3) {
+    m->t = FADE;
+    m->music = 1;
+    m->flash = FLASH_LEN;
+    m->tap = m->key = m->key_held = m->back = m->leaving = 0;
+  }
   m->vs.held = 0;
-  m->vs.focus = (kind == 1 ? VS_GARAGE : VS_CUSTOM) + 1;
+  m->vs.focus = (kind == 1 ? VS_GARAGE : kind == 2 ? VS_CUSTOM : VS_TA) + 1;
   m->vs.ready = m->vs.auto_ready;
   m->garage_changed = 1; /* (what changed is saved) */
   fprintf(stderr, "versus: back in the lobby%s\n", m->vs.state == MENU_VS_LOBBY ? "" : " (its game is gone)");
@@ -10838,9 +10891,15 @@ static void vs_step(menu_state *m, const menu_in *in) {
     m->vs.km += b == VS_KM_L ? -1 : 1;
     m->vs.km = m->vs.km < 1 ? 1 : m->vs.km > 50 ? 50 : m->vs.km;
     snd_menu(SND_CURSOR);
-  } else if (b == VS_GARAGE || b == VS_CUSTOM) { /* out to the garage's cars or the car's settings, the game kept (vs_away_enter) */
+  } else if (b == VS_INVITE) { /* open the Steam Friends invite overlay */
+    m->vs.steam_invite = 1;
     snd_menu(SND_SELECT);
-    vs_away_enter(m, b == VS_GARAGE ? 1 : 2);
+  } else if (b == VS_CODE_MODE) { /* toggle displayed code: SteamID vs UDP Room Code */
+    m->vs.show_udp = !m->vs.show_udp;
+    snd_menu(SND_CURSOR);
+  } else if (b == VS_GARAGE || b == VS_CUSTOM || b == VS_TA) { /* out to the garage, car settings, or solo Time Attack, the game kept (vs_away_enter) */
+    snd_menu(SND_SELECT);
+    vs_away_enter(m, b == VS_GARAGE ? 1 : b == VS_CUSTOM ? 2 : 3);
   } else if (b == VS_AUTO) { /* AUTO READY: the old way, every round ready by itself */
     m->vs.auto_ready = !m->vs.auto_ready;
     if (m->vs.auto_ready) m->vs.ready = 1;
@@ -10850,6 +10909,20 @@ static void vs_step(menu_state *m, const menu_in *in) {
     m->vs.ready = !m->vs.ready;
     snd_menu(m->vs.ready ? SND_SELECT : SND_CANCEL);
   } else if (b == VS_START) {
+    int any_ta = 0, mism = 0;
+    for (int i = 0; i < m->vs.n; ++i) {
+      any_ta |= (i == m->vs.me ? m->vs.away == 3 : m->vs.ta_of[i]);
+      mism |= m->vs.mismatch[i];
+    }
+    if (mism) {
+      snd_menu(SND_CANCEL);
+      return;
+    }
+    if (any_ta) {
+      m->vs.ready = !m->vs.ready;
+      snd_menu(m->vs.ready ? SND_SELECT : SND_CANCEL);
+      return;
+    }
     int all = m->vs.n >= 2;
     for (int i = 0; i < m->vs.n; ++i) all &= !m->vs.racing[i] && !m->vs.mismatch[i] && (i == m->vs.me || m->vs.ready_of[i]);
     if (!all) {
@@ -10931,8 +11004,19 @@ static void draw_vs(const menu_state *m, int clock, int bars, float screen_w, fl
       float npx = fminf(2.2f, 410.0f / hud_ui_text_width(m->vs.natnote, 1.0f));
       hud_ui_text(m->vs.natnote, VS_LEFT, 290, npx, 1, 0.85f, 0.4f, 1);
     }
-    hud_ui_text("GIVE THE ROOM CODE TO THE OTHERS:", VS_LEFT, 340, 2.0f, 1, 1, 1, 0.6f);
-    hud_ui_text("THEY TYPE IT UNDER CONNECT", VS_LEFT, 366, 2.0f, 1, 1, 1, 0.6f);
+    if (m->vs.steam && !m->vs.area_go) {
+      hud_ui_text("GIVE THE ROOM CODE TO THE OTHERS:", VS_LEFT, 330, 2.0f, 1, 1, 1, 0.6f);
+      hud_ui_text("THEY TYPE IT UNDER CONNECT", VS_LEFT, 354, 2.0f, 1, 1, 1, 0.6f);
+      vs_button(m, VS_INVITE, r);
+      hud_ui_button(r[0], r[1], r[2], r[3], vs_lit(m, VS_INVITE));
+      vs_centred("STEAM INVITE", r, 2.6f, 1, 1, 1, 0.95f);
+      vs_button(m, VS_CODE_MODE, r);
+      hud_ui_button(r[0], r[1], r[2], r[3], vs_lit(m, VS_CODE_MODE));
+      vs_centred(m->vs.show_udp ? "STEAM CODE" : "UDP CODE", r, 2.6f, 1, 1, 1, 0.95f);
+    } else {
+      hud_ui_text("GIVE THE ROOM CODE TO THE OTHERS:", VS_LEFT, 340, 2.0f, 1, 1, 1, 0.6f);
+      hud_ui_text("THEY TYPE IT UNDER CONNECT", VS_LEFT, 366, 2.0f, 1, 1, 1, 0.6f);
+    }
   } else if (m->vs.kind == MENU_VS_NET) {
     /* the server */
     vs_label("SERVER ADDRESS OR ROOM CODE", VS_LEFT, 160, 2.5f, 0.85f);
@@ -10974,19 +11058,22 @@ static void draw_vs(const menu_state *m, int clock, int bars, float screen_w, fl
                     : off                     ? "HOST A GAME"
                     : m->vs.hosting           ? "STOP HOSTING"
                                               : "LEAVE";
-  vs_centred(act, r, m->vs.kind == MENU_VS_NET && off ? 3.0f : 4.0f, 1, 1, 1, 0.95f);
+  vs_centred(act, r, (m->vs.kind == MENU_VS_NET && off) || (m->vs.state == MENU_VS_LOBBY && !m->vs.area_go) ? 2.6f : 4.0f, 1, 1, 1, 0.95f);
   if (m->vs.kind == MENU_VS_NET && off) {
     vs_button(m, VS_HOSTNET, r);
     hud_ui_button(r[0], r[1], r[2], r[3], vs_lit(m, VS_HOSTNET));
     vs_centred("HOST ONLINE", r, 2.6f, 1, 1, 1, 0.95f);
   }
-  if (m->vs.state == MENU_VS_LOBBY && !m->vs.area_go) { /* CHANGE CAR and CUSTOMIZE CAR, above LEAVE / STOP HOSTING */
+  if (m->vs.state == MENU_VS_LOBBY && !m->vs.area_go) { /* CHANGE CAR, CUSTOMIZE CAR, and SOLO TA */
     vs_button(m, VS_GARAGE, r);
     hud_ui_button(r[0], r[1], r[2], r[3], vs_lit(m, VS_GARAGE));
     vs_centred("CHANGE CAR", r, 2.8f, 1, 1, 1, 0.95f);
     vs_button(m, VS_CUSTOM, r);
     hud_ui_button(r[0], r[1], r[2], r[3], vs_lit(m, VS_CUSTOM));
     vs_centred("CUSTOMIZE CAR", r, 2.8f, 1, 1, 1, 0.95f);
+    vs_button(m, VS_TA, r);
+    hud_ui_button(r[0], r[1], r[2], r[3], vs_lit(m, VS_TA));
+    vs_centred("SOLO TA", r, 2.8f, 1, 1, 1, 0.95f);
   }
   if (m->vs.note[0]) hud_ui_text(m->vs.note, VS_LEFT, 584, 2.5f, 1, 0.85f, 0.4f, 1);
   if (m->vs.last_place) {
@@ -11009,10 +11096,13 @@ static void draw_vs(const menu_state *m, int clock, int bars, float screen_w, fl
     }
     if (!vs_glyphs(m, i)) hud_ui_text(m->vs.name[i], VS_RIGHT + 60, y + 7, 3.5f, 1, 1, 1, 1);
     hud_ui_text(m->vs.car[i], VS_RIGHT + 60, y + 35, 2.0f, 0.8f, 0.85f, 0.95f, 0.9f);
-    int is_ready = i == m->vs.host || (i == m->vs.me ? m->vs.ready : m->vs.ready_of[i]);
-    const char *tag = m->vs.racing[i] ? "RACING" : i == m->vs.host ? "HOST" : is_ready ? "READY" : "NOT READY";
-    hud_ui_text(tag, VS_RIGHT + VS_RIGHT_W - 12 - hud_ui_text_width(tag, 2.5f), y + 19, 2.5f,
-                m->vs.racing[i] ? 1.0f : is_ready ? 0.5f : 1.0f, m->vs.racing[i] ? 0.5f : is_ready ? 1.0f : 0.75f, m->vs.racing[i] || !is_ready ? 0.4f : 0.4f, 1);
+    int is_ta = i == m->vs.me ? (m->vs.away == 3) : m->vs.ta_of[i];
+    int is_ready = i == m->vs.me ? m->vs.ready : m->vs.ready_of[i];
+    const char *tag = m->vs.racing[i] ? "RACING" : is_ta ? "IN TA" : i == m->vs.host ? (is_ready ? "HOST (READY)" : "HOST") : is_ready ? "READY" : "NOT READY";
+    float tr = m->vs.racing[i] ? 1.0f : is_ta ? 0.35f : (i == m->vs.host || is_ready) ? 0.5f : 1.0f;
+    float tg = m->vs.racing[i] ? 0.5f : is_ta ? 0.85f : (i == m->vs.host || is_ready) ? 1.0f : 0.75f;
+    float tb = m->vs.racing[i] ? 0.4f : is_ta ? 1.0f : 0.4f;
+    hud_ui_text(tag, VS_RIGHT + VS_RIGHT_W - 12 - hud_ui_text_width(tag, 2.5f), y + 19, 2.5f, tr, tg, tb, 1);
   }
   /* the race: the host chooses */
   int host = vs_host(m);
@@ -11032,16 +11122,23 @@ static void draw_vs(const menu_state *m, int clock, int bars, float screen_w, fl
   }
   vs_button(m, VS_START, r);
   if (host) {
-    int ready = m->vs.n >= 2, waiting = 0, mism = 0;
+    int any_ta = 0, ready = m->vs.n >= 2, waiting = 0, mism = 0;
     for (int i = 0; i < m->vs.n; ++i) {
+      any_ta |= (i == m->vs.me ? m->vs.away == 3 : m->vs.ta_of[i]);
       ready &= !m->vs.racing[i];
       mism |= m->vs.mismatch[i];
       waiting |= i != m->vs.me && !m->vs.racing[i] && !m->vs.ready_of[i];
     }
-    ready &= !waiting && !mism;
     hud_ui_button(r[0], r[1], r[2], r[3], vs_lit(m, VS_START));
-    vs_centred(ready ? "START" : m->vs.n < 2 ? "WAITING FOR PLAYERS" : waiting ? "WAITING FOR PLAYERS TO READY UP" : "WAITING FOR THE RACE", r, ready ? 5.0f : 3.0f, 1, 1, 1,
-               ready ? 0.95f : 0.5f);
+    if (mism) {
+      vs_centred("VERSION MISMATCH", r, 3.0f, 1.0f, 0.45f, 0.35f, 0.85f);
+    } else if (any_ta) {
+      vs_centred(m->vs.ready ? "READY - WAITING FOR TA" : "READY (CALL TA)", r, 2.8f, m->vs.ready ? 0.5f : 1.0f, 1, m->vs.ready ? 0.4f : 1.0f, 0.95f);
+    } else {
+      ready &= !waiting && !mism;
+      vs_centred(ready ? "START" : m->vs.n < 2 ? "WAITING FOR PLAYERS" : waiting ? "WAITING FOR PLAYERS TO READY UP" : "WAITING FOR THE RACE", r, ready ? 5.0f : 3.0f, 1, 1, 1,
+                 ready ? 0.95f : 0.5f);
+    }
   } else if (m->vs.state == MENU_VS_LOBBY) { /* a player: READY (the host starts once every player is), and the old way as an option */
     hud_ui_button(r[0], r[1], r[2], r[3], vs_lit(m, VS_START));
     vs_centred(m->vs.ready ? "READY - CLICK TO CANCEL" : "READY", r, m->vs.ready ? 3.0f : 5.0f, m->vs.ready ? 0.5f : 1.0f, 1, m->vs.ready ? 0.4f : 1.0f, 0.95f);
@@ -11137,7 +11234,7 @@ int menu_vs_status_plain(int st, int *card) {
 }
 
 int menu_vs_status(const menu_state *m) {
-  if (m->vs.away) return 0; /* (out at CHANGE CAR or CUSTOMIZE CAR: NOT READY) */
+  if (m->vs.away) return m->vs.away == 3 ? MENU_VS_TA : 0; /* (CHANGE CAR / CUSTOMIZE CAR: NOT READY; SOLO TA: IN TA) */
   if (m->vs.tuning) return vs_with_area(m, (m->vs.tuned ? MENU_VS_TUNED : MENU_VS_TUNE) + (m->vs.day_final > 0));
   if (m->screen == MENU_BGM && m->vs.day) {
     if (m->vs.day_final >= 0 && m->vs.me == m->vs.host) return vs_with_area(m, MENU_VS_DAY_FINAL + m->vs.day_final);
@@ -11145,7 +11242,7 @@ int menu_vs_status(const menu_state *m) {
   }
   /* (on the stars screen as if still racing: the host's START waits for it) */
   if (m->screen == MENU_VS_STAR) return 1;
-  if (m->screen != MENU_VS_AREA) return m->vs.state < MENU_VS_LOADING ? (m->vs.me != m->vs.host && m->vs.ready ? MENU_VS_READY : 0) : m->vs.loaded ? MENU_VS_LOADED : 1;
+  if (m->screen != MENU_VS_AREA) return m->vs.state < MENU_VS_LOADING ? (m->vs.ready ? MENU_VS_READY : 0) : m->vs.loaded ? MENU_VS_LOADED : 1;
   if (m->vs.area_final >= 0 && m->vs.me == m->vs.host) return MENU_VS_FINAL + m->vs.area_final;
   if (m->vs.voted) return (m->vs.voted == 2 ? MENU_VS_OMAKASE : MENU_VS_VOTED) + m->vs.vote;
   return MENU_VS_CHOOSING + m->vs.item;
@@ -11674,7 +11771,7 @@ static int menu_pointer(const menu_state *m, menu_in *in) {
     int row = (int)floorf((y - (VOL_Y0 - VOL_DY * 0.5f)) / VOL_DY);
     if (row < 0 || row >= VOL_ROWS) return 1;
     in->select = row;
-    if (row == VOL_TEST) { /* (the song's row: a tap left of its name's middle the one before, right of it the next) */
+    if (row == VOL_TEST || row == VOL_MENU_SONG) { /* (the song's row: a tap left of its name's middle the one before, right of it the next) */
       if (x >= VOL_BAR_X - 24.0f) in->dx = x < VOL_BAR_X + 140.0f ? -1 : 1;
       return 1;
     }
@@ -12349,6 +12446,10 @@ static void step(menu_state *m) {
   }
   if (back && m->screen > MENU_MAKER && m->screen <= MENU_BGM && m->from < 0 && m->rot_speed == 0.0f && !m->slide && !m->vs.day) {
     snd_menu(SND_CANCEL);
+    if (m->vs.away == 3 && m->screen == MENU_COURSE) {
+      vs_away_return(m);
+      return;
+    }
     car_select_enter(m, m->screen == MENU_COURSE ? MENU_GAME : m->screen - 1); /* (the course select is the time attack's first) */
     return;
   }

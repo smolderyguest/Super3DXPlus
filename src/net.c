@@ -617,6 +617,12 @@ static void scrub_line(const char *in, char *out, size_t cap) {
         i += 15;
         continue;
       }
+      /* a SteamID64 (17 digits, 7656119...) names a player as a room code does */
+      if (digits_at(in, i, 17) && !strncmp(in + i, "7656119", 7) && !(in[i + 17] >= '0' && in[i + 17] <= '9')) {
+        o += (size_t)snprintf(out + o, cap - o, "[steam id hidden]");
+        i += 17;
+        continue;
+      }
       int a = 0, b = 0, len = ip_at(in, i, &a, &b);
       if (len && !ip_is_private(a, b)) {
         o += (size_t)snprintf(out + o, cap - o, "[public ip hidden]");

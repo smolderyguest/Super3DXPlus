@@ -230,6 +230,7 @@ typedef struct {
   /* the volume mixer (MENU_VOLUME, OPTION > VOLUME): overall, the car's, the music's and the effects', each 0..10 (tenths); vol_row the row on */
   int vol[8], vol_row; /* (rows 4..7: the engine, the turbine, the traffic and the tyres against the rest, 5 = as the arcade, 0..10 = 0..200%) */
   int music_test;      /* VOLUME's MUSIC TEST: the song played on that screen (menu.c MUSIC_TEST, 0 the menus' own) */
+  int menu_song;       /* VOLUME's MENU SONG: 0 default/3DX+, 1 3DX, 2 Maxi 3, 3 Custom */
   /* and on Android (hq_rows, set by the app with render_hq on), the GRAPHICS rows in two
    * columns with its own: the AI-upscaled ASTC maps, the bloom, the screen-space ambient
    * occlusion, the wet road, the paint's reflection and the anti-aliasing (4x 1, 2x 0, from
@@ -475,10 +476,13 @@ typedef struct {
    * distance; the app fills in what it found and the lobby each frame. */
   struct {
     int kind;            /* MENU_VS_LAN, MENU_VS_NET */
-    char ip[16]; /* the address typed, or a 15 digit room code */
+    char ip[24]; /* the address typed, a 15 digit room code, or a 17 digit SteamID (Steam P2P) */
     int connect;         /* the screen's ask: 1 connect (the server's: to ip; else host), -1 disconnect (the app clears it) */
     int join;            /* the screen's ask: join found game join - 1 (the app clears it) */
     int hosting;         /* the app's: this device hosts the lobby */
+    int steam;           /* the app's: hosting or joined over Steam P2P */
+    int steam_invite;    /* the screen's ask: open the Steam invite dialog (the app clears it) */
+    int show_udp;        /* when hosting with Steam P2P + UDP: 0 shows SteamID code, 1 shows UDP room code + IP:port */
     int n_found;         /* the app's: the games nearby (LAN) */
     char found[MENU_VS_FOUND][24];
     int start;           /* the host's START (the app clears it) */
@@ -489,9 +493,10 @@ typedef struct {
     unsigned char mismatch[MENU_VS_PLAYERS]; /* a player on another build (app.c VS_BUILD): no start with one */
     int ready, auto_ready;  /* this player is ready for the next round (a click each round; the host's START waits for every other player), and clicks it by itself (AUTO READY, saved) */
     unsigned char ready_of[MENU_VS_PLAYERS]; /* each player's, from its status */
+    unsigned char ta_of[MENU_VS_PLAYERS];    /* each player's IN TA status, from its status */
     int free; /* FREE DRIVE (hidden, experimental): this machine's own versus game, started at once, 99 km (app.c vs_menu) */
     int km_before_free; /* the lobby's distance before free drive set its 99 km, put back when it is left (issue 109) */
-    int away; /* out of the lobby, still in its game: 1 CHANGE CAR (the garage's cars, no new one), 2 CUSTOMIZE CAR (no delete); NOT READY meanwhile, back to the lobby after */
+    int away; /* out of the lobby, still in its game: 1 CHANGE CAR, 2 CUSTOMIZE CAR (NOT READY), 3 SOLO TA (IN TA); back to the lobby after */
     int racing[MENU_VS_PLAYERS];
     int ramp, km;        /* the host's choice (the others: the last race's) */
     int last_place, last_n; /* the last race's place of how many (0 none) */
@@ -763,7 +768,7 @@ void menu_vs_closed(menu_state *m, const char *note);
  * lobby, 1 racing, MENU_VS_CHOOSING + card while choosing, MENU_VS_VOTED + card voted,
  * MENU_VS_OMAKASE + card voted by omakase, MENU_VS_FINAL + card the host's result */
 /* (in the lobby: 0 not ready, MENU_VS_READY ready) */
-enum { MENU_VS_READY = 12 };
+enum { MENU_VS_READY = 12, MENU_VS_TA = 13 };
 enum { MENU_VS_CHOOSING = 2, MENU_VS_VOTED = 16, MENU_VS_OMAKASE = 32, MENU_VS_FINAL = 48, MENU_VS_CARDS = 9 };
 /* then the time zone vote's (+ zone, 0 morning, 1 night): MENU_VS_DAY choosing, MENU_VS_DAY_VOTED
  * voted, MENU_VS_DAY_FINAL the host's result, MENU_VS_DAY_OMAKASE left to the others; and
