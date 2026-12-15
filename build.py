@@ -21,6 +21,7 @@ zlib and the OpenGL ES headers are in third_party/ and need nothing installed.
 """
 import argparse
 import concurrent.futures
+import filecmp
 import glob
 import hashlib
 import os
@@ -48,7 +49,7 @@ ZIG = {  # (url, sha256) from ziglang.org/download/index.json
     "aarch64-macos": ("https://ziglang.org/download/%s/zig-aarch64-macos-%s.tar.xz" % (ZIG_VER, ZIG_VER), "75f1bc7a1e9852f17ec9a0c1895f767c4ec56d46bc8a834920eece1d0359dd8d"),
 }
 SRCS = ("platform/sdl2/main_sdl.c platform/sdl2/wheel.c platform/sdl2/bgm.c platform/sdl2/movie.c src/app.c src/render.c src/hud.c src/car.c src/collide.c src/sound.c "
-        "src/anm.c src/menu.c src/bind.c src/lights.c src/spark.c src/stagefx.c src/trail.c src/haptic.c src/ffb.c src/net.c src/vs_host.c src/nat.c src/title.c src/phys/rc_runtime.c").split()
+        "src/anm.c src/menu.c src/bind.c src/lights.c src/spark.c src/stagefx.c src/trail.c src/haptic.c src/ffb.c src/net.c src/steam_p2p.c src/vs_host.c src/nat.c src/title.c src/phys/rc_runtime.c").split()
 GENERATED = ["src/phys/phys_rc.c", "src/phys/rc_addr.h", "src/cardb.h"]
 
 
@@ -170,6 +171,51 @@ def setup_sdl2():
 
 
 ANGLE_DLLS = ["libEGL.dll", "libGLESv2.dll", "vulkan-1.dll"]  # (vulkan-1.dll: ANGLE over Vulkan loads it only from the program's folder)
+
+# Steam P2P versus (src/steam_p2p.c loads Valve's Steam API library at run time; Valve's licence does not let this project ship it).
+# The player downloads the Steamworks SDK once and drops the file into src/ (or third_party/steam/); the build copies it next to the game.
+# Windows, Linux x86-64 and macOS only: the Raspberry Pi and Android stay on UDP and are given nothing.
+STEAM_FROM = ["src", os.path.join("third_party", "steam"), "."]
+STEAM_SUB = {"windows": ["win64"], "linux": ["linux64"], "macos": ["osx"]}  # (as in the Steamworks SDK's redistributable_bin; linuxarm64 and androidarm64 are not used: those stay on UDP)
+
+
+def steam_name(target):
+    if target == "windows":
+        return "steam_api64.dll"
+    if target == "macos":
+        return "libsteam_api.dylib"
+    if target == "linux" and platform.machine().lower() in ("x86_64", "amd64"):  # (a Pi 5 or other ARM Linux is target linux too: no Steam library for it)
+        return "libsteam_api.so"
+    return None
+
+
+def copy_steam(target, *folders):
+    """Copy the Steam API library into each folder (an update over an older install keeps a copy already there). Returns 'copied', 'kept' or None."""
+    name = steam_name(target)
+    if not name:
+        return None
+    subs = [""] + STEAM_SUB.get(target, [])  # (the folder itself, then the SDK's own redistributable_bin layout: src/win64/steam_api64.dll)
+    src = next((os.path.join(ROOT, d, sub, name) for d in STEAM_FROM for sub in subs if os.path.isfile(os.path.join(ROOT, d, sub, name))), None)
+    got = None
+    for folder in folders:
+        dst = os.path.join(folder, name)
+        if src:
+            if not (os.path.isfile(dst) and filecmp.cmp(src, dst, shallow=False)):
+                os.makedirs(folder, exist_ok=True)
+                shutil.copy2(src, dst)
+            got = "copied"
+        elif os.path.isfile(dst):
+            got = got or "kept"
+    return got
+
+
+def steam_into_game(target, game):
+    """An installed game folder (the guided setup's update): next to the player, and for the macOS app inside it."""
+    app = os.path.join(game, "Super3DX+.app", "Contents")
+    if target == "macos" and os.path.isdir(app):
+        return copy_steam(target, os.path.join(app, "MacOS"), os.path.join(app, "Resources"))
+    return copy_steam(target, game)
+
 
 
 def sdl2_mingw():
@@ -297,7 +343,7 @@ def build_exe(target, cc, opt, jobs):
         if mac:
             link = sdll + ["-framework", "OpenGL", "-lm"]  # (no EGL/GLESv2: platform/macos/gl_mac.c)
         else:
-            link = sdll + ["-lEGL", "-lGLESv2", "-lm", "-lpthread"]
+            link = sdll + ["-lEGL", "-lGLESv2", "-lm", "-lpthread", "-ldl"]  # (-ldl: steam_p2p.c loads the Steam library with dlopen)
         if sysroot:
             link = ["--sysroot=" + sysroot] + link  # (the link too: libm.so's script names /lib/... inside the sysroot)
         exe = os.path.join(out, "super3dx")
@@ -389,6 +435,9 @@ def build_exe(target, cc, opt, jobs):
         shutil.copyfile(os.path.join(sdl2_mingw(), "bin", "SDL2.dll"), os.path.join(out, "SDL2.dll"))
         for f in ANGLE_DLLS:  # the OpenGL ES fallback for PCs whose driver has none (third_party/angle)
             shutil.copyfile(os.path.join(ROOT, "third_party", "angle", f), os.path.join(out, f))
+    if steam_name(target):
+        if not copy_steam(target, out):
+            say("steam: %s not found in src/ or src/win64, linux64, osx (optional: put it there to enable Steam P2P versus; online versus uses UDP without it)" % steam_name(target))
     say("built", exe)
     return exe
 
@@ -412,6 +461,8 @@ def package(target):
     shutil.rmtree(pk, ignore_errors=True)
     os.makedirs(pk)
     shutil.copy(exe, pk)
+    if target != "macos":
+        copy_steam(target, pk)
     if target == "windows":
         shutil.copy(os.path.join(out, "SDL2.dll"), pk)
         for f in ANGLE_DLLS:
@@ -431,6 +482,7 @@ def package(target):
             os.makedirs(os.path.join(app, "Resources"))
             shutil.copy(exe, os.path.join(app, "MacOS", "super3dx"))
             os.chmod(os.path.join(app, "MacOS", "super3dx"), 0o755)
+            copy_steam(target, os.path.join(app, "MacOS"), os.path.join(app, "Resources"))  # (the launcher starts in Resources)
             open(os.path.join(app, "MacOS", "super3dx-launcher"), "w", newline="\n").write(
                 '#!/bin/sh\n'
                 '# the player and the data are inside this app: it can be put anywhere. The saves are in ~/Library/Application Support/Super3DX+/save\n'
@@ -835,6 +887,87 @@ def last_game():
     return [g for _, g in sorted(found, reverse=True)]
 
 
+
+MENU_EXTRA_BGMS = (
+    ("data/sound/bgm/maxi3dx/wm3DX_sys_01_ent.wav", "wm3DX_sys_01_ent.ogg"),
+    ("data/sound/bgm/maxi3dx/wm3DX_sys_02_sel.wav", "wm3DX_sys_02_sel.ogg"),
+    ("data/sound/bgm/maxi3/sys_01.wav", "sys_01.ogg"),
+    ("data/sound/bgm/maxi3/sys_02.wav", "sys_02.ogg"),
+)
+CUSTOM_BGMS = ("entry", "select", "result")
+
+
+def _find_custom_songs():
+    songs_dir = os.path.join(ROOT, "src", "songs")
+    found = {}
+    for base in CUSTOM_BGMS:
+        cands = sorted(glob.glob(os.path.join(songs_dir, base + ".*")))
+        if cands:
+            found[base] = cands[0]
+    return found
+
+
+def ask_custom_songs():
+    """Optional custom menu songs (entry.ogg, select.ogg, result.ogg in src/songs/) for Volume > Menu Song: CUSTOM."""
+    songs_dir = os.path.join(ROOT, "src", "songs")
+    say("\nOptional: you can add custom menu songs (for example from Maximum Tune 1, Maximum Tune 2, etc.)")
+    say("and select them in Settings > Volume > Menu Song (CUSTOM).")
+    say("Put your .ogg files in src/songs/ named: entry.ogg, select.ogg, and result.ogg.")
+    found = _find_custom_songs()
+    if found:
+        say("Found in src/songs/: " + ", ".join(os.path.basename(p) for p in found.values()))
+        return yes("Include these custom menu songs?", True)
+    if not yes("Do you want to add custom menu songs now?", False):
+        return False
+    os.makedirs(songs_dir, exist_ok=True)
+    while True:
+        say("\nDrop entry.ogg, select.ogg, and result.ogg into:\n    " + songs_dir)
+        a = ask("Press Enter once they are in src/songs/ (or type s to skip): ")
+        if a.lower() in ("s", "skip", "n", "no"):
+            return False
+        found = _find_custom_songs()
+        if found:
+            say("Found in src/songs/: " + ", ".join(os.path.basename(p) for p in found.values()))
+            return True
+        say("No entry.*, select.*, or result.* files found in src/songs/ yet.")
+
+
+def ensure_menu_bgms(game, data_dir, include_custom=True):
+    """Convert Maxi 3DX / Maxi 3 entry & select WAVs (if missing) and copy/convert custom menu songs into data_dir/sound/bgm."""
+    bgm_dir = os.path.join(data_dir, "sound", "bgm")
+    os.makedirs(bgm_dir, exist_ok=True)
+    ff = os.environ.get("FFMPEG") or find_ffmpeg()
+    if game and ff:
+        for rel_wav, ogg_name in MENU_EXTRA_BGMS:
+            src_wav = os.path.join(game, *rel_wav.split("/"))
+            dst_ogg = os.path.join(bgm_dir, ogg_name)
+            if os.path.isfile(src_wav) and not os.path.isfile(dst_ogg):
+                say("converting menu song:", ogg_name)
+                run([ff, "-y", "-loglevel", "error", "-i", src_wav, "-c:a", "libvorbis", "-q:a", "6", dst_ogg])
+    if not include_custom:
+        return
+    def is_vorbis(path):
+        if not ff or not os.path.isfile(path):
+            return False
+        r = subprocess.run([ff, "-hide_banner", "-i", path], capture_output=True, text=True)
+        return "Audio: vorbis" in (r.stderr or "")
+
+    for base in CUSTOM_BGMS:
+        dst_ogg = os.path.join(bgm_dir, base + ".ogg")
+        for src_dir in (os.path.join(ROOT, "src", "songs"), os.path.join(ROOT, "data", "sound", "bgm")):
+            cands = sorted(glob.glob(os.path.join(src_dir, base + ".*")))
+            if not cands:
+                continue
+            src_file = next((p for p in cands if not p.lower().endswith(".ogg")), cands[0])
+            if src_file.lower().endswith(".ogg") and is_vorbis(src_file):
+                if os.path.abspath(src_file) != os.path.abspath(dst_ogg) and not (os.path.isfile(dst_ogg) and filecmp.cmp(src_file, dst_ogg, shallow=False)):
+                    shutil.copy2(src_file, dst_ogg)
+            elif ff and (newer(src_file, dst_ogg) or not is_vorbis(dst_ogg)):
+                say("converting menu song (to Ogg Vorbis):", base + ".ogg")
+                run([ff, "-y", "-loglevel", "error", "-i", src_file, "-vn", "-c:a", "libvorbis", "-ar", "44100", "-q:a", "6", dst_ogg])
+            break
+
+
 def refresh(game, target, opt, jobs, steps=()):
     """the quick update: the generated sources and the player; no data conversion but the quick steps asked for (STEP_ONLY: steps)"""
     pipeline("gen", game, "--phys")
@@ -843,6 +976,7 @@ def refresh(game, target, opt, jobs, steps=()):
             die("not a quick step: %s" % s)
         if s not in GEN_STEPS:  # (the generation above made those)
             pipeline("convert", game, "--only", s)
+    ensure_menu_bgms(game, os.path.join(ROOT, "data"))
     build_exe(target, None, opt, jobs)
 
 
@@ -1038,6 +1172,7 @@ def wizard(folder, opt, jobs, full=False, gem_arg=None):
     info = read_info(dest)
     exe_name = "super3dx.exe" if target == "windows" else "super3dx"
     jp = ask_gemballa(info if info and info.get("main_md5") == md5 else None, gem_arg) if region == "Export" else None
+    use_custom_songs = ask_custom_songs()
     if jp:
         os.environ["SUPER3DX_GEMBALLA"] = jp
     else:
@@ -1100,6 +1235,7 @@ def wizard(folder, opt, jobs, full=False, gem_arg=None):
         try:
             for f in ([exe_name, "SDL2.dll"] + ANGLE_DLLS if target == "windows" else [exe_name]):
                 shutil.copy2(os.path.join(built, f), os.path.join(dest, f))
+            steam_into_game(target, dest)  # (the Steam library from src/, if there is one; one already in the game's folder is kept)
             for s in redo:  # (the data files the quick steps made again, into the build's data folder)
                 for f in STEP_ONLY[s][1]:
                     src = os.path.join(ROOT, "data", f)
@@ -1107,6 +1243,7 @@ def wizard(folder, opt, jobs, full=False, gem_arg=None):
                         shutil.copytree(src, os.path.join(dest, "data", f), dirs_exist_ok=True)
                     else:
                         shutil.copy2(src, os.path.join(dest, "data", f))
+            ensure_menu_bgms(game, os.path.join(dest, "data"), include_custom=use_custom_songs)
             if region == "Export" and not jp:  # (a build that had the Gemballa cars: their packs out of it)
                 drop_gemballa(os.path.join(dest, "data"))
         except PermissionError:
@@ -1243,6 +1380,8 @@ def main():
             die("%s needs the arcade dump folder" % a.cmd)
         pipeline("gen", a.arcade, "--phys")
         pipeline("convert", a.arcade, *(["--no-media"] if a.no_media else []))
+        if not a.no_media:
+            ensure_menu_bgms(a.arcade, os.path.join(ROOT, "data"))
     if a.cmd in ("exe", "all"):
         build_exe(a.target, a.cc, a.opt, a.jobs)
     if a.cmd in ("package", "all"):
