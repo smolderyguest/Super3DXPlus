@@ -192,6 +192,7 @@ def registration_labels(elf, names, root):
 EXTRA_ANIMS = [
     "menu_layout_wait_1", "menu_layout_wait_2",  # (the "Please wait!" screens: waiting on the others, the black one)
     "menu_g_finish_vs",  # (the versus' place at the goal: 1st/4)
+    "menu_layout_challenger", "cons_use_buyin",  # (WMMT3DX+ arcade "Here comes a new challenger!" / buy-in overlay)
     # the race's route choice (clJunctionSelectConsole) and the last stretch's call (clFinishConsole)
     "cons_g_bunki_select", "cons_g_bunki_mes_select", "cons_g_bunki_mes_next", "cons_g_bunki_flash",
     "cons_g_last_000m", "cons_g_last_tonikaku", "cons_g_last_saigo", "cons_g_last_hasire", "cons_g_last_nokori",
