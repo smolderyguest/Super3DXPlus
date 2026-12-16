@@ -23,6 +23,9 @@ static struct {
   double last_hello, last_heard, now;
   int last_status;
   int heard;
+  struct sockaddr_in peer;
+  char stun_ip[16];
+  int stun_port;
   net_lobby lobby;
   net_go go;
   int go_new;
@@ -46,7 +49,7 @@ static uint32_t get32(const unsigned char *p) { return p[0] | (uint32_t)p[1] << 
 static void head(unsigned char *p, int kind) { p[0] = 'W', p[1] = 'V', p[2] = 1, p[3] = (unsigned char)kind; }
 
 static void tx(const unsigned char *b, int len) {
-  if (net_fd_ok(N.fd)) send(N.fd, (const char *)b, len, 0);
+  if (net_fd_ok(N.fd)) sendto(N.fd, (const char *)b, len, 0, (struct sockaddr *)&N.peer, sizeof N.peer);
 }
 
 /* ---- measuring (netdiag.h) ---- */
@@ -163,7 +166,25 @@ static void stat_log(double t) {
 }
 
 static int rx_raw(unsigned char *b, int max) {
-  net_ssize n = recv(N.fd, (char *)b, max, 0);
+  struct sockaddr_in from;
+  net_len al = sizeof from;
+  net_ssize n = recvfrom(N.fd, (char *)b, max, 0, (struct sockaddr *)&from, &al);
+  if (n >= 20 && b[0] == 0x01 && b[1] == 0x01 && b[4] == 0x21 && b[5] == 0x12 && b[6] == 0xa4 && b[7] == 0x42) {
+    for (int at = 20; at + 4 <= n;) {
+      int type = b[at] << 8 | b[at + 1], len = b[at + 2] << 8 | b[at + 3];
+      if ((type == 0x0020 || type == 0x0001) && len >= 8 && b[at + 5] == 1 && at + 12 <= n) {
+        int p = (b[at + 6] << 8) | b[at + 7];
+        unsigned char ip4[4] = { b[at + 8], b[at + 9], b[at + 10], b[at + 11] };
+        if (type == 0x0020) p ^= 0x2112, ip4[0] ^= 0x21, ip4[1] ^= 0x12, ip4[2] ^= 0xa4, ip4[3] ^= 0x42;
+        snprintf(N.stun_ip, 16, "%d.%d.%d.%d", ip4[0], ip4[1], ip4[2], ip4[3]);
+        N.stun_port = p;
+        break;
+      }
+      at += 4 + ((len + 3) & ~3);
+    }
+    return 0;
+  }
+  if (n > 0 && (from.sin_addr.s_addr != N.peer.sin_addr.s_addr || from.sin_port != N.peer.sin_port)) return 0;
   return n > 0 ? (int)n : 0;
 }
 
@@ -210,14 +231,31 @@ int net_open(const char *host, int port, uint32_t id) {
   net_fd fd = socket(AF_INET, SOCK_DGRAM, 0);
   if (!net_fd_ok(fd)) return -1;
   net_fd_nonblock(fd);
-  if (connect(fd, (struct sockaddr *)&a, sizeof a) != 0) {
+  struct sockaddr_in loc;
+  memset(&loc, 0, sizeof loc);
+  loc.sin_family = AF_INET;
+  loc.sin_addr.s_addr = htonl(INADDR_ANY);
+  if (bind(fd, (struct sockaddr *)&loc, sizeof loc) != 0) {
     net_fd_close(fd);
     return -1;
   }
   memset(&N, 0, sizeof N);
   N.fd = fd;
+  N.peer = a;
   N.id = id;
   N.last_hello = -1e9;
+  {
+    struct addrinfo hint, *res = NULL;
+    memset(&hint, 0, sizeof hint);
+    hint.ai_family = AF_INET;
+    hint.ai_socktype = SOCK_DGRAM;
+    if (getaddrinfo("stun.l.google.com", "19302", &hint, &res) == 0 && res) {
+      unsigned char q[20] = { 0, 1, 0, 0, 0x21, 0x12, 0xa4, 0x42 };
+      for (int i = 8; i < 20; ++i) q[i] = (unsigned char)(rand() >> 4);
+      sendto(fd, (const char *)q, 20, 0, res->ai_addr, (int)res->ai_addrlen);
+      freeaddrinfo(res);
+    }
+  }
   return 0;
 }
 
@@ -691,4 +729,12 @@ void log_mask_ip(const char *ip, char out[24]) {
   int a = 0, b = 0;
   if (ip && ip_at(ip, 0, &a, &b) && ip_is_private(a, b)) snprintf(out, 24, "%.20s", ip);
   else snprintf(out, 24, "[public ip hidden]");
+}
+
+int net_stun_code(char out[24]) {
+  if (!net_is_open() || !N.stun_ip[0] || !N.stun_port) return 0;
+  char raw[24];
+  net_room_code(N.stun_ip, N.stun_port, raw);
+  snprintf(out, 24, "%.5s-%.5s-%.5s", raw, raw + 5, raw + 10);
+  return 1;
 }

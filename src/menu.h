@@ -503,6 +503,9 @@ typedef struct {
     int free; /* FREE DRIVE (hidden, experimental): this machine's own versus game, started at once, 99 km (app.c vs_menu) */
     int km_before_free; /* the lobby's distance before free drive set its 99 km, put back when it is left (issue 109) */
     int away; /* out of the lobby, still in its game: 1 CHANGE CAR (the garage's cars, no new one), 2 CUSTOMIZE CAR (no delete); NOT READY meanwhile, back to the lobby after */
+    int practice, practice_call; /* PRACTICE (Time Attack while waiting in the lobby), and host's READY (CALL PRACTICE) toggle */
+    unsigned char practice_of[MENU_VS_PLAYERS]; /* each player's PRACTICE status (MENU_VS_PRACTICE) */
+    int challenger_t; /* frames left on the New Challenger overlay when called back from Practice */
     int racing[MENU_VS_PLAYERS];
     int ramp, km;        /* the host's choice (the others: the last race's) */
     int last_place, last_n; /* the last race's place of how many (0 none) */
@@ -514,6 +517,10 @@ typedef struct {
     int focus;           /* the button the controls are on (1 + its number), 0 none yet */
     char note[64];      /* a line from the app */
     char invite[24], addr[40], natnote[64]; /* the app's, hosting online: the room code (grouped), the address it stands for, how the router took it */
+    int punch_open, punch_go;
+    char punch_ip[16];
+    int copy_hold, copy_toast, copy_err; /* hold frames on VS_ROOMCODE (120 = 2s), popup timer, error flag */
+    char copy_msg[48];
     /* the area vote (MENU_VS_AREA, the arcade's clseqJoCourseSelectThread): the app opens it
      * (area_go) when the host's START opens the vote, fills in the others' cards from their
      * status (menu_vs_status) and the host's result (area_final); the screen keeps this
@@ -557,7 +564,7 @@ typedef struct {
   /* Controller and keyboard input (menu_action; docs/INPUT.md): the presses since the last step, which step() makes menu_in of.
    * focus: the row of the list screens (the save slots, the option rows, the card settings' row), name_x / name_y the cursor on the
    * name grid. */
-  int act_ok, act_up, act_down, act_view, act_left, act_right;
+  int act_ok, act_ok_held, act_up, act_down, act_view, act_left, act_right;
   int act_interrupt; /* the interrupt switch pressed in the menus (the race list's HEADLIGHT FLASH): the card's time attack page stops its list's scrolling */
   int focus, name_x, name_y, name_ctl;
   /* The key binding screen (MENU_BINDINGS, bind.h): the list shown (BIND_MENU / BIND_RACE), the cell (row; the last row resets the list)
@@ -776,11 +783,13 @@ float menu_bgm_level(const menu_state *m);
 int menu_meter(const menu_state *m);
 /* the host closed the game under a versus race: back to MENU_VS, off, with `note` on it */
 void menu_vs_closed(menu_state *m, const char *note);
+void menu_vs_practice_done(menu_state *m);
+void menu_vs_challenger_draw(const menu_state *m, float screen_w, float screen_h);
 /* The area vote's status byte (the lobby's HELLO, which the servers pass on unread): 0 the
  * lobby, 1 racing, MENU_VS_CHOOSING + card while choosing, MENU_VS_VOTED + card voted,
  * MENU_VS_OMAKASE + card voted by omakase, MENU_VS_FINAL + card the host's result */
 /* (in the lobby: 0 not ready, MENU_VS_READY ready) */
-enum { MENU_VS_READY = 12 };
+enum { MENU_VS_READY = 12, MENU_VS_PRACTICE = 13 };
 enum { MENU_VS_CHOOSING = 2, MENU_VS_VOTED = 16, MENU_VS_OMAKASE = 32, MENU_VS_FINAL = 48, MENU_VS_CARDS = 9 };
 /* then the time zone vote's (+ zone, 0 morning, 1 night): MENU_VS_DAY choosing, MENU_VS_DAY_VOTED
  * voted, MENU_VS_DAY_FINAL the host's result, MENU_VS_DAY_OMAKASE left to the others; and
@@ -793,6 +802,7 @@ int menu_vs_status(const menu_state *m);
 /* (tests) the lobby's CHANGE CAR (1) or CUSTOMIZE CAR (2) entered, and left (CHANGE CAR: garage car pick 1.., 0 the same car) */
 void menu_vs_away(menu_state *m, int kind);
 void menu_vs_away_done(menu_state *m, int pick);
+void menu_vs_paste(menu_state *m, const char *text);
 /* the HP screen after the course and the zone are decided */
 void menu_vs_tune_open(menu_state *m);
 void menu_vs_tune_close(menu_state *m);

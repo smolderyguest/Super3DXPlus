@@ -17,5 +17,7 @@ int vs_host_port(void);
 void vs_host_poll(double now, const char *name);
 /* FREE DRIVE: the host starts a race of its own machine alone (on 1) */
 void vs_host_solo(int on);
+int vs_host_stun(char ip[16], int *port);
+int vs_host_punch(const char *ip, int port);
 
 #endif

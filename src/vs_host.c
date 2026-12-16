@@ -44,8 +44,61 @@ static struct {
   /* the races' machines (by PCB) as the players' ids, the newest RACES */
   uint32_t race[RACES], machine[RACES][NET_PLAYERS];
   int machines[RACES];
-  int solo; /* (FREE DRIVE: a race of the host's machine alone) */
+  int solo;
+  int online;
+  char stun_ip[16];
+  int stun_port;
+  double stun_at;
 } H = { .fd = NET_NOFD };
+
+static void stun_send(net_fd fd) {
+  struct addrinfo hint, *res = NULL;
+  memset(&hint, 0, sizeof hint);
+  hint.ai_family = AF_INET;
+  hint.ai_socktype = SOCK_DGRAM;
+  if (getaddrinfo("stun.l.google.com", "19302", &hint, &res) != 0 || !res) return;
+  unsigned char q[20] = { 0, 1, 0, 0, 0x21, 0x12, 0xa4, 0x42 };
+  for (int i = 8; i < 20; ++i) q[i] = (unsigned char)(rand() >> 4);
+  sendto(fd, (const char *)q, 20, 0, res->ai_addr, (int)res->ai_addrlen);
+  freeaddrinfo(res);
+}
+
+static int stun_parse(const unsigned char *b, int n, char ip[16], int *port) {
+  if (n < 20 || b[0] != 0x01 || b[1] != 0x01 || b[4] != 0x21 || b[5] != 0x12 || b[6] != 0xa4 || b[7] != 0x42) return 0;
+  for (int at = 20; at + 4 <= n;) {
+    int type = b[at] << 8 | b[at + 1], len = b[at + 2] << 8 | b[at + 3];
+    if ((type == 0x0020 || type == 0x0001) && len >= 8 && b[at + 5] == 1 && at + 12 <= n) {
+      int p = (b[at + 6] << 8) | b[at + 7];
+      unsigned char a[4] = { b[at + 8], b[at + 9], b[at + 10], b[at + 11] };
+      if (type == 0x0020) p ^= 0x2112, a[0] ^= 0x21, a[1] ^= 0x12, a[2] ^= 0xa4, a[3] ^= 0x42;
+      snprintf(ip, 16, "%d.%d.%d.%d", a[0], a[1], a[2], a[3]);
+      *port = p;
+      return 1;
+    }
+    at += 4 + ((len + 3) & ~3);
+  }
+  return 0;
+}
+
+int vs_host_stun(char ip[16], int *port) {
+  if (!H.open || !H.stun_ip[0] || !H.stun_port) return 0;
+  snprintf(ip, 16, "%s", H.stun_ip);
+  *port = H.stun_port;
+  return 1;
+}
+
+int vs_host_punch(const char *ip, int port) {
+  if (!H.open || port <= 0) return -1;
+  struct sockaddr_in a;
+  memset(&a, 0, sizeof a);
+  a.sin_family = AF_INET;
+  a.sin_port = htons((uint16_t)port);
+  if (inet_pton(AF_INET, ip, &a.sin_addr) != 1) return -1;
+  const char msg[4] = { 'P', 'N', 'C', 'H' };
+  for (int i = 0; i < 3; ++i) sendto(H.fd, msg, 4, 0, (struct sockaddr *)&a, sizeof a);
+  fprintf(stderr, "versus host: punched %s:%d\n", ip, port);
+  return 0;
+}
 
 void vs_host_solo(int on) { H.solo = on != 0; }
 
@@ -281,6 +334,8 @@ int vs_host_open(uint32_t owner, int online) {
   H.owner = owner;
   H.km = 13;
   H.open = 1;
+  H.online = online != 0;
+  if (H.online) stun_send(H.fd);
   return 0;
 }
 
@@ -301,6 +356,7 @@ int vs_host_port(void) { return H.open ? H.port : 0; }
 
 void vs_host_poll(double now, const char *name) {
   if (!H.open) return;
+  if (H.online && (!H.stun_at || now - H.stun_at >= 20.0)) { H.stun_at = now; stun_send(H.fd); }
   unsigned char b[2048];
   for (;;) {
     addr from;
@@ -308,6 +364,8 @@ void vs_host_poll(double now, const char *name) {
     net_len al = sizeof from.a;
     net_ssize n = recvfrom(H.fd, (char *)b, sizeof b, 0, (struct sockaddr *)&from.a, &al);
     if (n <= 0) break;
+    if (stun_parse(b, (int)n, H.stun_ip, &H.stun_port)) continue;
+    if (n == 4 && memcmp(b, "PNCH", 4) == 0) continue;
     got(b, (int)n, &from, now, name);
   }
   int dropped = 0;

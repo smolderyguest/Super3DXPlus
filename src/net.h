@@ -80,6 +80,8 @@ typedef struct {
 } net_found;
 /* a game's room code from its address and port (15 digits), and the other way: an address typed with dots (the usual port) or a code; 0 on success */
 void net_room_code(const char *ip, int port, char out[24]);
+int net_stun_code(char out[24]);
+int net_stun_code(char out[24]);
 int net_room_parse(const char *text, char ip[16], int *port);
 /* a random number from the system's own source (a player's id, a port) */
 uint32_t net_random32(void);

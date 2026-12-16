@@ -2610,6 +2610,7 @@ void app_input(int kind, int code, int down, int repeat) {
   if (race >= 0 && !down) app_key(RACE_KEY[race], 0); /* a key let go after the race has ended */
   if (race >= 0 && down && !repeat && RACE_KEY[race] == APP_KEY_FLASH) G.menu.act_interrupt = 1; /* (the interrupt switch's job in the menus: menu.c) */
   int menu = bind_lookup(BIND_MENU, kind, code);
+  if (menu == BM_OK && !repeat) G.menu.act_ok_held = down;
   if (down && menu >= 0 && (!repeat || menu <= BM_DOWN)) app_menu_action(menu); /* (BM_* are MENU_ACT_*'s order) */
 }
 
@@ -4208,7 +4209,7 @@ static int story_epilogue_start(const car_race *race) {
  * what both ends must compute alike for a race to stay in sync (the physics and car code the packets feed, the start, the track and ramp choice). A look,
  * a menu, an option, a fix that stays on one machine does not touch it. Bump it by one in the commit that makes such a change, and say why in the log
  * of docs/VERSUS.md "Protocol versions". The static asserts below hold the wire's own numbers: one that fails means the wire changed, so bump this. */
-#define VS_BUILD 176
+#define VS_BUILD 177
 /* and the car's special colour (menu ccolor: 0 its own) */
 #define VS_PROFILE_CC 21
 #define VS_PROFILE 22
@@ -4519,6 +4520,13 @@ const char *app_net_diag(void) {
 }
 
 /* the screen's pending action for the platform (1 allow through the firewall, 2 open the log folder, 3 diagnostics to the clipboard), once */
+const char *app_vs_invite(void) {
+  if (!G.menu.vs.hosting && G.menu.vs.state == MENU_VS_CONNECTING && strncmp(G.menu.vs.note, "YOUR PUNCH CODE: ", 17) == 0)
+    return G.menu.vs.note + 17;
+  return G.menu.vs.invite;
+}
+void app_vs_paste(const char *text) { menu_vs_paste(&G.menu, text); }
+
 int app_net_act(void) {
   int a = G.menu.net_act;
   G.menu.net_act = 0;
@@ -4586,7 +4594,7 @@ static void vs_area(menu_state *m, const net_lobby *l, double now) {
   int host = l->me == l->host;
   if (m->screen == MENU_VS && m->vs.state == MENU_VS_LOBBY && !m->vs.area_go && !host && l->host < m->vs.n) {
     int st = menu_vs_status_plain(l->player[l->host].status, NULL);
-    if (st >= MENU_VS_CHOOSING && st < MENU_VS_FINAL) m->vs.area_go = 1;
+    if (st >= MENU_VS_CHOOSING && st < MENU_VS_FINAL && st != MENU_VS_READY && st != MENU_VS_PRACTICE) m->vs.area_go = 1;
   }
   if (m->screen != MENU_VS_AREA) {
     G.vs_area_at = 0;
@@ -4712,7 +4720,7 @@ static void vs_menu(void) {
   char name[NET_NAME + 1];
   vs_name(name, sizeof name);
   if (m->vs.away) m->vs.ready = 0; /* (out at the lobby's CHANGE CAR or CUSTOMIZE CAR: the game kept, NOT READY till back) */
-  if (m->screen != MENU_VS && m->screen != MENU_VS_AREA && m->screen != MENU_VS_MATCH && m->screen != MENU_VS_STAR && !m->vs.away &&
+  if (m->screen != MENU_VS && m->screen != MENU_VS_AREA && m->screen != MENU_VS_MATCH && m->screen != MENU_VS_STAR && !m->vs.away && !m->vs.practice &&
       !(m->screen == MENU_BGM && m->vs.day) && !(m->screen == MENU_SETTING && m->vs.tuning)) { /* left the screen */
     m->vs.tuning = m->vs.tuned = 0;
     if (net_is_open() || vs_host_is_open() || m->vs.n_found) vs_off();
@@ -4769,6 +4777,7 @@ static void vs_menu(void) {
     if (c < 0) {
       vs_off();
       m->vs.state = MENU_VS_OFF;
+      m->vs.practice = m->vs.practice_call = m->vs.challenger_t = 0;
     } else if (c == 2) { /* host online: the game here, the router asked to open its port */
       vs_host_start(1);
       if (vs_host_is_open()) nat_open(vs_host_port());
@@ -4809,8 +4818,21 @@ static void vs_menu(void) {
   if (vs_host_is_open()) vs_host_poll(now, name);
   if (vs_host_is_open() && m->vs.kind == MENU_VS_NET) { /* (an online game: the room code, and how the router took it) */
     const nat_info *ni = nat_status();
+    char stip[16];
+    int stport = 0;
     snprintf(m->vs.natnote, sizeof m->vs.natnote, "%s", ni->note);
-    if (ni->state == NAT_READY && ni->ip[0]) {
+    if (ni->state == NAT_READY && ni->mapped && ni->ip[0]) {
+      char code[24];
+      net_room_code(ni->ip, ni->port, code);
+      snprintf(m->vs.invite, sizeof m->vs.invite, "%.5s-%.5s-%.5s", code, code + 5, code + 10);
+      snprintf(m->vs.addr, sizeof m->vs.addr, "%s : %d", ni->ip, ni->port);
+    } else if (vs_host_stun(stip, &stport) && !ni->cgnat) {
+      char code[24];
+      net_room_code(stip, stport, code);
+      snprintf(m->vs.invite, sizeof m->vs.invite, "%.5s-%.5s-%.5s", code, code + 5, code + 10);
+      snprintf(m->vs.addr, sizeof m->vs.addr, "%s : %d (STUN)", stip, stport);
+      snprintf(m->vs.natnote, sizeof m->vs.natnote, "STUN READY. IF BLOCKED, CLICK PUNCH CLIENT");
+    } else if (ni->state == NAT_READY && ni->ip[0]) {
       char code[24];
       net_room_code(ni->ip, ni->port, code);
       snprintf(m->vs.invite, sizeof m->vs.invite, "%.5s-%.5s-%.5s", code, code + 5, code + 10);
@@ -4818,6 +4840,17 @@ static void vs_menu(void) {
     } else {
       m->vs.invite[0] = m->vs.addr[0] = 0;
       if (ni->state == NAT_FAILED && ni->ip[0]) snprintf(m->vs.addr, sizeof m->vs.addr, "%s : %d", ni->ip, ni->port);
+    }
+    if (m->vs.punch_go) {
+      char tip[16];
+      int tport = 0;
+      m->vs.punch_go = 0;
+      if (net_room_parse(m->vs.punch_ip, tip, &tport) == 0 && vs_host_punch(tip, tport) == 0) {
+        m->vs.punch_open = 0;
+        snprintf(m->vs.note, sizeof m->vs.note, "PUNCH SENT TO %s:%d", tip, tport);
+      } else {
+        snprintf(m->vs.note, sizeof m->vs.note, "INVALID CLIENT PUNCH CODE");
+      }
     }
   }
   if (m->vs.state == MENU_VS_OFF) vs_search(now);
@@ -4874,13 +4907,14 @@ static void vs_menu(void) {
       }
       m->vs.racing[i] = pl->status == 1 || pl->status == MENU_VS_LOADED;
       m->vs.ready_of[i] = pl->status == MENU_VS_READY;
+      m->vs.practice_of[i] = pl->status == MENU_VS_PRACTICE;
       /* the area vote's (menu_vs_status) */
       int host_card = -1, st = menu_vs_status_plain(pl->status, &host_card);
       /* the host's later statuses name the area it chose: a machine that missed the result's brief one has it from them */
       if (i == l->host && i != l->me && host_card >= 0 && m->vs.area_final < 0) m->vs.area_final = host_card;
-      m->vs.other_vote[i] = st == MENU_VS_READY ? -1 : st >= MENU_VS_CHOOSING && st < MENU_VS_VOTED ? 0 : st >= MENU_VS_VOTED && st < MENU_VS_OMAKASE ? 1
+      m->vs.other_vote[i] = (st == MENU_VS_READY || st == MENU_VS_PRACTICE) ? -1 : st >= MENU_VS_CHOOSING && st < MENU_VS_VOTED ? 0 : st >= MENU_VS_VOTED && st < MENU_VS_OMAKASE ? 1
                             : st >= MENU_VS_OMAKASE && st < MENU_VS_FINAL ? 2 : st >= MENU_VS_FINAL && st < MENU_VS_DAY ? 1 : -1;
-      m->vs.other[i] = st == MENU_VS_READY ? 0 : st >= MENU_VS_FINAL ? st - MENU_VS_FINAL : st >= MENU_VS_OMAKASE ? st - MENU_VS_OMAKASE
+      m->vs.other[i] = (st == MENU_VS_READY || st == MENU_VS_PRACTICE) ? 0 : st >= MENU_VS_FINAL ? st - MENU_VS_FINAL : st >= MENU_VS_OMAKASE ? st - MENU_VS_OMAKASE
                        : st >= MENU_VS_VOTED ? st - MENU_VS_VOTED : st - MENU_VS_CHOOSING;
       /* and the time zone vote's */
       m->vs.other_day[i] = st >= MENU_VS_DAY && st < MENU_VS_DAY_VOTED ? 0 : st >= MENU_VS_DAY_VOTED && st < MENU_VS_LOADED ? 1
@@ -4890,6 +4924,25 @@ static void vs_menu(void) {
     vs_area(m, l, now);
     vs_day(m, l, now);
     vs_tune(m, l, now);
+    {
+      int any_prac = 0, mism = 0, racing = 0, non_prac_ready = 0, all_non_prac_ready = 1;
+      for (int i = 0; i < m->vs.n; ++i) {
+        int pr = (i == l->me) ? m->vs.practice : m->vs.practice_of[i];
+        int rd = (i == l->me) ? (i == l->host ? m->vs.practice_call : m->vs.ready) : m->vs.ready_of[i];
+        any_prac |= pr;
+        mism |= m->vs.mismatch[i];
+        racing |= m->vs.racing[i];
+        if (!pr) { all_non_prac_ready &= rd; non_prac_ready += rd; }
+      }
+      if (l->me == l->host && !any_prac) m->vs.practice_call = 0;
+      if (m->vs.practice && !m->vs.challenger_t && m->vs.n >= 2 && !mism && !racing && non_prac_ready >= 1 && all_non_prac_ready) {
+        m->vs.challenger_t = 180;
+        snd_effect("challeng", 1.0f);
+      }
+      if (m->vs.practice && m->vs.challenger_t > 0 && --m->vs.challenger_t == 0) {
+        menu_vs_practice_done(m);
+      }
+    }
     { int bad = 0; for (int i = 0; i < m->vs.n; ++i) bad |= m->vs.mismatch[i]; if (!bad) vs_last_set("CONNECTED"); }
   }
   double silent = l->connected ? net_silence(now) : now - G.vs_asked;
@@ -4907,7 +4960,11 @@ static void vs_menu(void) {
   const char *quiet = m->vs.state == MENU_VS_CONNECTING ? (m->vs.kind == MENU_VS_NET ? "NO ANSWER YET: CHECK THE ROOM CODE" : "NO ANSWER FROM THE HOST YET")
                                                         : "LOST CONTACT WITH THE HOST. WAITING...";
   if (m->vs.state == MENU_VS_CONNECTING) {
-    snprintf(m->vs.note, sizeof m->vs.note, "%s", silent > VS_SILENT ? quiet : "CONNECTING TO THE HOST...");
+    char pcode[24];
+    if (m->vs.kind == MENU_VS_NET && net_stun_code(pcode))
+      snprintf(m->vs.note, sizeof m->vs.note, "YOUR PUNCH CODE: %s", pcode);
+    else
+      snprintf(m->vs.note, sizeof m->vs.note, "%s", silent > VS_SILENT ? quiet : "CONNECTING TO THE HOST...");
     vs_last_set(silent > VS_SILENT ? (m->vs.kind == MENU_VS_NET ? "NO ANSWER (CHECK THE CODE, FIREWALL, ROUTER)" : "NO ANSWER FROM THE HOST (FIREWALL?)")
                                    : "STILL CONNECTING...");
   }
@@ -6192,6 +6249,52 @@ static void app_frame_body(float dt) {
     return;
   }
 
+  if (!G.vs_race && G.menu.vs.practice && net_is_open()) {
+    char name[NET_NAME + 1];
+    unsigned char profile[VS_PROFILE];
+    vs_name(name, sizeof name);
+    vs_profile(profile);
+    if (vs_host_is_open()) vs_host_poll(now_ms() * 1e-3, name);
+    net_poll(now_ms() * 1e-3, MENU_VS_PRACTICE, name, profile, VS_PROFILE_LEN);
+    if (net_host_closed()) {
+      vs_off();
+      G.paused = 0;
+      snd_quiet();
+      hud_init(&G.hud, G.hud.screen_w, G.hud.screen_h);
+      menu_vs_closed(&G.menu, "THE HOST CLOSED THE GAME");
+      G.in_menu = 1;
+      if (G.perf) fflush(G.perf);
+      menu_frame(0, frame_start);
+      return;
+    }
+    const net_lobby *l = net_lobby_now();
+    if (l->connected) {
+      int mism = 0, racing = 0, non_prac_ready = 0, all_non_prac_ready = 1;
+      for (int i = 0; i < l->n && i < MENU_VS_PLAYERS; ++i) {
+        const net_player *pl = &l->player[i];
+        int pr = (i == l->me) ? 1 : (pl->status == MENU_VS_PRACTICE);
+        int rd = pl->status == MENU_VS_READY;
+        mism |= i != l->me && !vs_same_build(pl);
+        racing |= pl->status == 1 || pl->status == MENU_VS_LOADED;
+        if (!pr) { all_non_prac_ready &= rd; non_prac_ready += rd; }
+      }
+      if (!G.menu.vs.challenger_t && l->n >= 2 && !mism && !racing && non_prac_ready >= 1 && all_non_prac_ready) {
+        G.menu.vs.challenger_t = 180;
+        snd_effect("challeng", 1.0f);
+      }
+    }
+    if (G.menu.vs.challenger_t > 0 && --G.menu.vs.challenger_t == 0) {
+      G.paused = 0;
+      snd_quiet();
+      hud_init(&G.hud, G.hud.screen_w, G.hud.screen_h);
+      menu_vs_practice_done(&G.menu);
+      G.in_menu = 1;
+      if (G.perf) fflush(G.perf);
+      menu_frame(0, frame_start);
+      return;
+    }
+  }
+
   /* a versus: the server hears from this app all through the race (and its end) */
   if (G.vs_race && net_is_open()) {
     char name[NET_NAME + 1];
@@ -6995,6 +7098,7 @@ static void app_frame_body(float dt) {
   hud_white(&G.hud, ten_white_alpha());
   if (G.vs_closed) vs_closed_draw();
   if (G.vs_left_t) vs_left_draw();
+  if (G.menu.vs.challenger_t > 0) menu_vs_challenger_draw(&G.menu, G.hud.screen_w, G.hud.screen_h);
   SEG_END(SEG_HUD);
 #undef SEG_END
   /* now and then, in a frame that is late anyway (the frame before it took two vsyncs or more, as a GPU behind leaves it),

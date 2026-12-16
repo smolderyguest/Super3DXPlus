@@ -44,7 +44,7 @@ typedef struct { int axis; int code; float v; } pad_ev;
 static struct {
   JavaVM *vm;
   jobject activity;
-  jmethodID show_movie, play_bgm, bgm_next, bgm_level, fail, exit_app, rumble, prefer_refresh, back_result;
+  jmethodID show_movie, play_bgm, bgm_next, bgm_level, fail, exit_app, rumble, prefer_refresh, back_result, copy_text, paste_text;
   int exit_sent;
   char data_dir[512], save_dir[512];
   pthread_mutex_t mx;
@@ -720,6 +720,22 @@ static void *game(void *arg) {
     }
     FT_APP0 = now_s();
     app_frame(dt);
+    {
+      int act = app_net_act();
+      if (act == 4 && A.copy_text) {
+        JNIEnv *e = env_here();
+        jstring js = (*e)->NewStringUTF(e, app_vs_invite());
+        (*e)->CallVoidMethod(e, A.activity, A.copy_text, js);
+        (*e)->DeleteLocalRef(e, js);
+      } else if (act == 5 && A.paste_text) {
+        JNIEnv *e = env_here();
+        jstring js = (jstring)(*e)->CallObjectMethod(e, A.activity, A.paste_text);
+        const char *utf = js ? (*e)->GetStringUTFChars(e, js, NULL) : NULL;
+        app_vs_paste(utf ? utf : "");
+        if (utf) (*e)->ReleaseStringUTFChars(e, js, utf);
+        if (js) (*e)->DeleteLocalRef(e, js);
+      }
+    }
     picture_end();
     FT_APP1 = now_s();
     frame_lock_apply();
@@ -810,6 +826,8 @@ JNIEXPORT void JNICALL JFN(nativeStart)(JNIEnv *env, jclass cls, jobject activit
   A.rumble = (*env)->GetMethodID(env, cls, "rumble", "(FF)V");
   A.prefer_refresh = (*env)->GetMethodID(env, cls, "preferRefresh", "(I)V");
   A.back_result = (*env)->GetMethodID(env, cls, "backResult", "(I)V");
+  A.copy_text = (*env)->GetMethodID(env, cls, "copyText", "(Ljava/lang/String;)V");
+  A.paste_text = (*env)->GetMethodID(env, cls, "pasteText", "()Ljava/lang/String;");
   const char *d = (*env)->GetStringUTFChars(env, data, NULL), *s = (*env)->GetStringUTFChars(env, save, NULL);
   snprintf(A.data_dir, sizeof A.data_dir, "%s", d);
   snprintf(A.save_dir, sizeof A.save_dir, "%s", s);

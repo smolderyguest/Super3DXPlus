@@ -92,6 +92,8 @@ int app_frame_pref(void);
 /* the network options screen: the action it asks of the platform, once (1 allow through the firewall, 2 open the log folder, 3 the diagnostics text to the clipboard), and that text */
 int app_net_act(void);
 const char *app_net_diag(void);
+const char *app_vs_invite(void);
+void app_vs_paste(const char *text);
 /* the save folder (the log's) */
 const char *app_save_folder(void);
 /* the BLACK LEVEL option (0 off .. 10): the PC player pulls the picture's blacks down by it (a display or driver that lifts them) */

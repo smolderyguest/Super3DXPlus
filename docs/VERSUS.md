@@ -27,6 +27,24 @@ The forwarding is a lease of two hours, renewed while the game is hosted and rem
 
 **Joining.** ONLINE VERSUS → type the host's **room code** or its IPv4 address (an address with dots uses port 27015) → **CONNECT**.
 
+**Clipboard shortcut (PC and Android).** Holding click/touch (or focusing and holding **OK**) for **2 seconds** on the **ROOM CODE** box, **YOUR PUNCH CODE** box, or the empty **SERVER ADDRESS OR ROOM CODE** / **CLIENT PUNCH CODE** input box copies or pastes the 15-digit code (`XXXXX-XXXXX-XXXXX` or `XXXXXXXXXXXXXXX`).
+
+**Hole-punching without port forwarding (`PUNCH CLIENT`).** If the host's router has no UPnP and cannot forward UDP ports, both sides can still connect on most home Wi-Fi / wired routers (Cone NAT):
+
+1. The host clicks **HOST ONLINE** and shares the **ROOM CODE**.
+2. The client types the **ROOM CODE** and clicks **CONNECT**. While waiting, the screen shows **YOUR PUNCH CODE** (the client's STUN-mapped external address).
+3. The client sends **YOUR PUNCH CODE** to the host.
+4. The host clicks **PUNCH CLIENT**, enters the client's punch code, and clicks **PUNCH** (or **CANCEL** to go back). The host sends UDP punch packets directly to the client's mapped port so the connection opens without router port forwarding.
+
+*(Note: Mobile data / cellular CGNAT usually uses Symmetric NAT, which assigns a different port per destination and cannot be punched this way—use home Wi-Fi, a dedicated server, or a VPN such as Tailscale / ZeroTier.)*
+
+## Practice while waiting
+
+In any LAN or online lobby, players can click **PRACTICE** to drive Solo Time Attack on any course while waiting for others to join or ready up.
+
+- **Lobby status:** Players in Practice show as `PRACTICE` in the lobby list instead of `NOT READY` / `READY`.
+- **Calling players back:** Once every other player is either `READY` or in `PRACTICE`, the host's **START** button changes to **READY (CALL PRACTICE)**. Pressing it signals everyone in Practice to return to the lobby with the arcade's **"HERE COMES A NEW CHALLENGER"** overlay and sound, and switches the host's button back to **START**.
+
 ## A dedicated server
 
 `python3 tools/vs_server.py [port]` on any computer the players can reach (a VPS, a Pi; forward the UDP port if it is at home). Everyone types

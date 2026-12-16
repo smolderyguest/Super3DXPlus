@@ -216,6 +216,7 @@ EXTRA_ANIMS = [
     "menu_g_cardcheck_8_waku", "menu_g_cardcheck_8_title_volume", "menu_g_cardcheck_8_sel_volume", "menu_g_cardcheck_8_title_sound",
     "menu_g_cardcheck_8_sound_sel", "menu_g_cardcheck_8_sound_sel_2", "menu_g_cardcheck_8_sound_sel_no", "menu_g_cardcheck_8_title_password",
     "menu_g_cardcheck_8_sel_password",
+    "menu_layout_challenger", "cons_use_buyin",
 ]
 # sprites to take whole from the arcade (over menu.bin's: the card check's title with its page number, which menu.bin has without)
 # (950: menu_p_yn_waku, the black disc the pause menu's grey EXIT is made of)

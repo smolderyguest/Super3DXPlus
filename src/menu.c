@@ -5632,9 +5632,57 @@ static void poem_open(menu_state *m);
 static void ending_open(menu_state *m);
 static void shogo_open(menu_state *m);
 
+static void vs_practice_enter(menu_state *m) {
+  m->vs.practice = 1;
+  m->vs.ready = 0;
+  m->vs.practice_call = 0;
+  m->vs.challenger_t = 0;
+  m->game = MENU_GAME_TA;
+  go(m, MENU_COURSE);
+  m->t = 0;
+  m->bars = 1;
+  m->music = 1;
+  m->tap = m->key = m->key_held = m->back = m->leaving = 0;
+}
+
+void menu_vs_practice_done(menu_state *m) {
+  m->vs.practice = 0;
+  m->vs.practice_call = 0;
+  m->vs.challenger_t = 0;
+  m->vs.ready = 1;
+  m->finish = 0;
+  m->pause.open = 0;
+  m->game = MENU_GAME_VS;
+  go(m, MENU_VS);
+  m->t = 0;
+  m->bars = 1;
+  m->music = 1;
+  m->tap = m->key = m->key_held = m->back = m->leaving = 0;
+}
+
+void menu_vs_challenger_draw(const menu_state *m, float screen_w, float screen_h) {
+  if (m->vs.challenger_t <= 0) return;
+  int anim = anm_find("menu_layout_challenger");
+  if (anim < 0) anim = anm_find("cons_use_buyin");
+  if (anim >= 0) {
+    int n = anm_frames(anim), f = 180 - m->vs.challenger_t;
+    anm_draw(anim, n > 0 ? (f < n ? f : n - 1) : 0, 1.0f);
+    return;
+  }
+  hud_ui_begin(screen_w, screen_h);
+  float y = screen_h * 0.5f - 48.0f;
+  hud_ui_rect(0, y, screen_w, 96.0f, 0, 0, 0, 0.82f);
+  const char *t = "A NEW CHALLENGER!";
+  hud_ui_text(t, 0.5f * (screen_w - hud_ui_text_width(t, 4.5f)), y + 18.0f, 4.5f, 1.0f, 0.55f, 0.1f, 1.0f);
+  const char *sub = "RETURNING TO VERSUS LOBBY...";
+  hud_ui_text(sub, 0.5f * (screen_w - hud_ui_text_width(sub, 2.2f)), y + 60.0f, 2.2f, 1, 1, 1, 0.9f);
+  hud_ui_end();
+}
+
 void menu_vs_closed(menu_state *m, const char *note) {
   m->vs.state = MENU_VS_OFF;
   m->vs.n = 0;
+  m->vs.practice = m->vs.practice_call = m->vs.challenger_t = 0;
   m->finish_story = 0;
   m->finish = 0;
   m->pause.open = 0;
@@ -10937,7 +10985,7 @@ void menu_name_ascii(const menu_state *m, char *out, int n) {
 #define VS_ICON 107010
 #define VS_LINE 107020
 enum { VS_KEYS = 12, VS_CONNECT = VS_KEYS, VS_RAMP_L, VS_RAMP_R, VS_KM_L, VS_KM_R, VS_START, VS_HOSTNET /* (online: host a game here) */, VS_AUTO /* (a player's: ready by itself each round) */,
-       VS_GARAGE /* (in the lobby: CHANGE CAR) */, VS_CUSTOM /* (and CUSTOMIZE CAR) */, VS_RULES /* (the host's: GAME SETTINGS, where a player has AUTO READY) */,
+       VS_GARAGE /* (in the lobby: CHANGE CAR) */, VS_CUSTOM /* (and CUSTOMIZE CAR) */, VS_PRACTICE /* (PRACTICE: Time Attack while waiting) */, VS_PUNCH /* (host online: punch client NAT) */, VS_ROOMCODE /* (host online: hold 2s to copy room code) */, VS_RULES /* (the host's: GAME SETTINGS, where a player has AUTO READY) */,
        VS_R_OUT /* (its page's rows) */, VS_R_TIMER, VS_R_TRAFFIC, VS_R_DENSITY, VS_R_BACK, VS_BUTTONS };
 #define VS_LEFT 60.0f
 #define VS_RIGHT 520.0f
@@ -10964,12 +11012,17 @@ static void vs_button(const menu_state *m, int b, float r[4]) {
     { VS_LEFT, 568, 410, 44 },         /* AUTO READY */
     { VS_LEFT, 444, 200, 56 },         /* CHANGE CAR */
     { VS_LEFT + 210, 444, 200, 56 },   /* CUSTOMIZE CAR */
+    { VS_LEFT, 386, 410, 48 },         /* PRACTICE */
+    { VS_LEFT + 210, 386, 200, 48 },   /* PUNCH CLIENT */
+    { VS_LEFT, 182, 410, 56 },         /* ROOM CODE */
     { VS_LEFT, 568, 410, 44 },         /* GAME SETTINGS */
     { VS_LEFT, 200, 920, 60 }, { VS_LEFT, 274, 920, 60 }, { VS_LEFT, 348, 920, 60 }, { VS_LEFT, 422, 920, 60 }, /* GO ALL OUT, TIME LIMIT, TRAFFIC, TRAFFIC DENSITY */
     { VS_LEFT, 558, 410, 56 },         /* BACK */
   };
   memcpy(r, R[b - VS_KEYS], sizeof R[0]);
-  if (b == VS_CONNECT && m->vs.kind == MENU_VS_NET && m->vs.state == MENU_VS_OFF) r[2] = 200; /* (the address's CONNECT leaves room for HOST ONLINE) */
+  if (b == VS_CONNECT && ((m->vs.kind == MENU_VS_NET && m->vs.state == MENU_VS_OFF) || m->vs.punch_open)) r[2] = 200; /* (leaves room for HOST ONLINE / CANCEL) */
+  if (b == VS_PRACTICE && m->vs.kind == MENU_VS_NET && m->vs.hosting) r[2] = 200;
+  if (b == VS_ROOMCODE && !m->vs.hosting && m->vs.state == MENU_VS_CONNECTING) r[1] = 580, r[3] = 48;
 }
 
 /* a lobby row's name in the arcade's glyphs (from a build that sends them, a menu.bin with them) */
@@ -11000,10 +11053,16 @@ static int vs_visible(const menu_state *m, int b) {
   if (b >= VS_R_OUT) return vs_rules(m) && (b != VS_R_DENSITY || m->vs.traffic_on);
   if (vs_rules(m)) return 0; /* (the lobby's are under the page) */
   if (b == VS_RULES) return vs_host(m) && !m->vs.area_go;
-  if (b < VS_KEYS && m->vs.state != MENU_VS_OFF) return 0;
+  if (b < VS_KEYS && m->vs.state != MENU_VS_OFF && !m->vs.punch_open) return 0;
   if (b < VS_KEYS && m->vs.kind != MENU_VS_NET && b >= m->vs.n_found) return 0;
-  if (b == VS_HOSTNET) return m->vs.kind == MENU_VS_NET && m->vs.state == MENU_VS_OFF;
-  if (b == VS_GARAGE || b == VS_CUSTOM) return m->vs.state == MENU_VS_LOBBY && !m->vs.area_go; /* (anyone in the lobby) */
+  if (b == VS_HOSTNET) return m->vs.kind == MENU_VS_NET && (m->vs.state == MENU_VS_OFF || m->vs.punch_open);
+  if (b == VS_PUNCH) return m->vs.kind == MENU_VS_NET && m->vs.hosting && !m->vs.area_go && !m->vs.punch_open;
+  if (b == VS_ROOMCODE) return m->vs.kind == MENU_VS_NET &&
+    ((m->vs.hosting && !m->vs.area_go && !m->vs.punch_open && m->vs.invite[0]) ||
+     (m->vs.hosting && m->vs.punch_open) ||
+     (!m->vs.hosting && m->vs.state == MENU_VS_OFF) ||
+     (!m->vs.hosting && m->vs.state == MENU_VS_CONNECTING && strncmp(m->vs.note, "YOUR PUNCH CODE: ", 17) == 0));
+  if (b == VS_GARAGE || b == VS_CUSTOM || b == VS_PRACTICE) return m->vs.state == MENU_VS_LOBBY && !m->vs.area_go && !m->vs.punch_open;
   if (b == VS_START || b == VS_AUTO) return m->vs.state == MENU_VS_LOBBY && (b == VS_START || m->vs.me != m->vs.host); /* (a player's READY takes the host's START's place) */
   if (b > VS_CONNECT && !vs_host(m)) return 0;
   return b != VS_RAMP_L && b != VS_RAMP_R; /* the area is voted (MENU_VS_AREA) */
@@ -11104,8 +11163,56 @@ void menu_vs_away_done(menu_state *m, int pick) {
   vs_away_return(m);
 }
 
+void menu_vs_paste(menu_state *m, const char *text) {
+  char digits[16];
+  int n = 0, bad = 0;
+  for (const char *s = text ? text : ""; *s; ++s) {
+    if (*s >= '0' && *s <= '9') {
+      if (n < 15) digits[n++] = *s;
+      else { bad = 1; break; }
+    } else if (*s != '-' && *s != ' ' && *s != '\t' && *s != '\r' && *s != '\n') {
+      bad = 1;
+      break;
+    }
+  }
+  if (bad || n != 15) {
+    snprintf(m->vs.copy_msg, sizeof m->vs.copy_msg, "CLIPBOARD IS NOT A ROOM CODE");
+    m->vs.copy_err = 1;
+    m->vs.copy_toast = 150;
+    snd_menu(SND_CANCEL);
+    return;
+  }
+  digits[15] = 0;
+  char *dst = m->vs.punch_open ? m->vs.punch_ip : m->vs.ip;
+  snprintf(dst, m->vs.punch_open ? sizeof m->vs.punch_ip : sizeof m->vs.ip, "%s", digits);
+  snprintf(m->vs.copy_msg, sizeof m->vs.copy_msg, m->vs.punch_open ? "PUNCH CODE PASTED FROM CLIPBOARD" : "ROOM CODE PASTED FROM CLIPBOARD");
+  m->vs.copy_err = 0;
+  m->vs.copy_toast = 150;
+  snd_menu(SND_SELECT);
+}
+
 static void vs_step(menu_state *m, const menu_in *in) {
-  if (m->vs.state >= MENU_VS_LOADING) return; /* the race is on its way */
+  if (m->vs.copy_toast > 0) --m->vs.copy_toast;
+  if (m->vs.state >= MENU_VS_LOADING) { m->vs.copy_hold = 0; return; } /* the race is on its way */
+  {
+    int holding_code = vs_visible(m, VS_ROOMCODE) &&
+      (m->vs.held == VS_ROOMCODE + 1 || (m->vs.focus == VS_ROOMCODE + 1 && m->act_ok_held));
+    if (holding_code) {
+      if (m->vs.copy_hold < 120 && ++m->vs.copy_hold == 120) {
+        if ((m->vs.hosting && !m->vs.punch_open) || (!m->vs.hosting && m->vs.state == MENU_VS_CONNECTING)) {
+          m->net_act = 4;
+          snprintf(m->vs.copy_msg, sizeof m->vs.copy_msg, m->vs.hosting ? "ROOM CODE COPIED TO CLIPBOARD" : "PUNCH CODE COPIED TO CLIPBOARD");
+          m->vs.copy_err = 0;
+          m->vs.copy_toast = 150;
+          snd_menu(SND_SELECT);
+        } else {
+          m->net_act = 5;
+        }
+      }
+    } else {
+      m->vs.copy_hold = 0;
+    }
+  }
   if (!vs_rules(m)) m->vs.rules_open = 0; /* (its lobby gone) */
   if (vs_rules(m)) {
     const int f = m->vs.focus - 1;
@@ -11137,7 +11244,8 @@ static void vs_step(menu_state *m, const menu_in *in) {
     vs_move(m, in);
     return;
   }
-  size_t len = strlen(m->vs.ip);
+  char *ipbuf = m->vs.punch_open ? m->vs.punch_ip : m->vs.ip;
+  size_t len = strlen(ipbuf);
   if (b < VS_KEYS && m->vs.kind != MENU_VS_NET) {
     /* a game found nearby: join it */
     m->vs.join = b + 1;
@@ -11145,16 +11253,34 @@ static void vs_step(menu_state *m, const menu_in *in) {
   } else if (b < VS_KEYS) {
     static const char KEY[VS_KEYS] = { '1', '2', '3', '4', '5', '6', '7', '8', '9', '.', '0', 0 };
     if (!KEY[b]) {
-      if (len) m->vs.ip[len - 1] = 0;
+      if (len) ipbuf[len - 1] = 0;
     } else if (len < sizeof m->vs.ip - 1) {
-      m->vs.ip[len] = KEY[b];
-      m->vs.ip[len + 1] = 0;
+      ipbuf[len] = KEY[b];
+      ipbuf[len + 1] = 0;
     }
     snd_menu(SND_CURSOR);
-  } else if (b == VS_HOSTNET) { /* host a game here, the router asked to open its port */
+  } else if (b == VS_ROOMCODE) {
+    /* hold 2s to copy (handled above in vs_step) */
+    return;
+  } else if (b == VS_PUNCH) {
+    m->vs.punch_open = 1;
+    m->vs.punch_ip[0] = 0;
+    snd_menu(SND_SELECT);
+  } else if (b == VS_HOSTNET) {
+    if (m->vs.punch_open) {
+      m->vs.punch_open = 0;
+      snd_menu(SND_CANCEL);
+      return;
+    }
     m->vs.connect = 2;
     snd_menu(SND_SELECT);
   } else if (b == VS_CONNECT) {
+    if (m->vs.punch_open) {
+      if (!len) return;
+      m->vs.punch_go = 1;
+      snd_menu(SND_SELECT);
+      return;
+    }
     if (m->vs.state == MENU_VS_OFF && !len && m->vs.kind == MENU_VS_NET) return;
     m->vs.connect = m->vs.state == MENU_VS_OFF ? 1 : -1;
     snd_menu(m->vs.connect > 0 ? SND_SELECT : SND_CANCEL);
@@ -11168,6 +11294,9 @@ static void vs_step(menu_state *m, const menu_in *in) {
   } else if (b == VS_GARAGE || b == VS_CUSTOM) { /* out to the garage's cars or the car's settings, the game kept (vs_away_enter) */
     snd_menu(SND_SELECT);
     vs_away_enter(m, b == VS_GARAGE ? 1 : 2);
+  } else if (b == VS_PRACTICE) {
+    snd_menu(SND_SELECT);
+    vs_practice_enter(m);
   } else if (b == VS_RULES) {
     m->vs.rules_open = 1;
     m->vs.focus = VS_R_OUT + 1;
@@ -11186,8 +11315,20 @@ static void vs_step(menu_state *m, const menu_in *in) {
     m->vs.ready = !m->vs.ready;
     snd_menu(m->vs.ready ? SND_SELECT : SND_CANCEL);
   } else if (b == VS_START) {
-    int all = m->vs.n >= 2;
-    for (int i = 0; i < m->vs.n; ++i) all &= !m->vs.racing[i] && !m->vs.mismatch[i] && (i == m->vs.me || m->vs.ready_of[i]);
+    int any_prac = 0, mism = 0, racing = 0, others_ok = m->vs.n >= 2;
+    for (int i = 0; i < m->vs.n; ++i) {
+      any_prac |= m->vs.practice_of[i];
+      mism |= m->vs.mismatch[i];
+      racing |= m->vs.racing[i];
+      if (i != m->vs.me) others_ok &= m->vs.ready_of[i] || m->vs.practice_of[i];
+    }
+    if (any_prac && others_ok && !mism && !racing) {
+      m->vs.practice_call = !m->vs.practice_call;
+      snd_menu(m->vs.practice_call ? SND_SELECT : SND_CANCEL);
+      return;
+    }
+    int all = m->vs.n >= 2 && !mism && !racing && !any_prac;
+    for (int i = 0; i < m->vs.n; ++i) all &= (i == m->vs.me || m->vs.ready_of[i]);
     if (!all) {
       snd_menu(SND_CANCEL);
       return;
@@ -11275,6 +11416,20 @@ static void draw_vs_rules(const menu_state *m) {
   vs_centred("BACK", r, 3.5f, 1, 1, 1, 0.95f);
 }
 
+static void draw_vs_code_box(const menu_state *m) {
+  if (vs_visible(m, VS_ROOMCODE)) {
+    float r[4];
+    vs_button(m, VS_ROOMCODE, r);
+    hud_ui_button(r[0], r[1], r[2], r[3], vs_lit(m, VS_ROOMCODE));
+    if (m->vs.copy_hold > 0 && m->vs.copy_hold < 120) {
+      float p = (float)m->vs.copy_hold / 120.0f;
+      hud_ui_rect(r[0] + 2.0f, r[1] + r[3] - 6.0f, (r[2] - 4.0f) * p, 4.0f, 0.35f, 0.9f, 1.0f, 0.95f);
+    }
+  } else {
+    hud_ui_rect(VS_LEFT, 182, 410, 56, 0, 0, 0, 0.55f);
+  }
+}
+
 static void draw_vs(const menu_state *m, int clock, int bars, float screen_w, float screen_h) {
   if (m->vs.state == MENU_VS_LOADING) {
     draw_vs_loading(m, clock, screen_w, screen_h);
@@ -11298,10 +11453,25 @@ static void draw_vs(const menu_state *m, int clock, int bars, float screen_w, fl
   const float O[3] = { 1.0f, 0.55f, 0.1f }; /* the arcade's orange */
   float r[4];
   int off = m->vs.state == MENU_VS_OFF;
-  if (m->vs.kind == MENU_VS_NET && m->vs.hosting) {
+  if (m->vs.kind == MENU_VS_NET && m->vs.hosting && m->vs.punch_open) {
+    vs_label("CLIENT PUNCH CODE", VS_LEFT, 160, 2.5f, 0.85f);
+    draw_vs_code_box(m);
+    char pip[24];
+    int caret = (clock / 30) % 2;
+    snprintf(pip, sizeof pip, "%s_", m->vs.punch_ip);
+    float px = fminf(5.0f, (410.0f - 28.0f) / hud_ui_text_width(pip, 1.0f));
+    if (!caret) pip[strlen(pip) - 1] = 0;
+    hud_ui_text(pip[0] ? pip : " ", VS_LEFT + 14, 182.0f + (56.0f - 7.0f * px) * 0.5f, px, 1, 1, 1, 1.0f);
+    for (int b = 0; b < VS_KEYS; ++b) {
+      static const char *const LABEL[VS_KEYS] = { "1", "2", "3", "4", "5", "6", "7", "8", "9", ".", "0", "DEL" };
+      vs_button(m, b, r);
+      hud_ui_button(r[0], r[1], r[2], r[3], vs_lit(m, b));
+      vs_centred(LABEL[b], r, b == 11 ? 3.5f : 4.5f, 1, 1, 1, 0.95f);
+    }
+  } else if (m->vs.kind == MENU_VS_NET && m->vs.hosting) {
     /* hosting online: the room code to give the others */
     vs_label("ROOM CODE", VS_LEFT, 160, 2.5f, 0.85f);
-    hud_ui_rect(VS_LEFT, 182, 410, 56, 0, 0, 0, 0.55f);
+    draw_vs_code_box(m);
     const char *rc = m->vs.invite[0] ? m->vs.invite : (clock / 20) % 4 == 0 ? "WORKING" : (clock / 20) % 4 == 1 ? "WORKING." : (clock / 20) % 4 == 2 ? "WORKING.." : "WORKING...";
     float rpx = fminf(4.0f, (410.0f - 28.0f) / hud_ui_text_width(rc, 1.0f));
     hud_ui_text(rc, VS_LEFT + 14, 182.0f + (56.0f - 7.0f * rpx) * 0.5f, rpx, 1, m->vs.invite[0] ? 1.0f : 0.55f, m->vs.invite[0] ? 1.0f : 0.15f, 1);
@@ -11315,7 +11485,7 @@ static void draw_vs(const menu_state *m, int clock, int bars, float screen_w, fl
   } else if (m->vs.kind == MENU_VS_NET) {
     /* the server */
     vs_label("SERVER ADDRESS OR ROOM CODE", VS_LEFT, 160, 2.5f, 0.85f);
-    hud_ui_rect(VS_LEFT, 182, 410, 56, 0, 0, 0, 0.55f);
+    draw_vs_code_box(m);
     char ip[24];
     int caret = off && (clock / 30) % 2;
     snprintf(ip, sizeof ip, "%s_", m->vs.ip);
@@ -11348,26 +11518,47 @@ static void draw_vs(const menu_state *m, int clock, int bars, float screen_w, fl
       hud_ui_text("THE SAME WI-FI ON EVERY DEVICE", VS_LEFT, 448, 2.0f, 1, 1, 1, 0.6f);
   }
   vs_button(m, VS_CONNECT, r);
+  if (m->vs.punch_open) r[2] = 200;
   hud_ui_button(r[0], r[1], r[2], r[3], vs_lit(m, VS_CONNECT));
-  const char *act = m->vs.kind == MENU_VS_NET ? (off ? "CONNECT" : m->vs.hosting ? "STOP HOSTING" : "DISCONNECT")
+  const char *act = m->vs.punch_open ? "PUNCH"
+                    : m->vs.kind == MENU_VS_NET ? (off ? "CONNECT" : m->vs.hosting ? "STOP HOSTING" : "DISCONNECT")
                     : off                     ? "HOST A GAME"
                     : m->vs.hosting           ? "STOP HOSTING"
                                               : "LEAVE";
-  vs_centred(act, r, m->vs.kind == MENU_VS_NET && off ? 3.0f : 4.0f, 1, 1, 1, 0.95f);
-  if (m->vs.kind == MENU_VS_NET && off) {
+  vs_centred(act, r, (m->vs.kind == MENU_VS_NET && off) || m->vs.punch_open ? 3.0f : 4.0f, 1, 1, 1, 0.95f);
+  if (m->vs.kind == MENU_VS_NET && (off || m->vs.punch_open)) {
     vs_button(m, VS_HOSTNET, r);
     hud_ui_button(r[0], r[1], r[2], r[3], vs_lit(m, VS_HOSTNET));
-    vs_centred("HOST ONLINE", r, 2.6f, 1, 1, 1, 0.95f);
+    vs_centred(m->vs.punch_open ? "CANCEL" : "HOST ONLINE", r, 2.6f, 1, 1, 1, 0.95f);
   }
-  if (m->vs.state == MENU_VS_LOBBY && !m->vs.area_go) { /* CHANGE CAR and CUSTOMIZE CAR, above LEAVE / STOP HOSTING */
+  if (vs_visible(m, VS_PUNCH)) {
+    vs_button(m, VS_PUNCH, r);
+    hud_ui_button(r[0], r[1], r[2], r[3], vs_lit(m, VS_PUNCH));
+    vs_centred("PUNCH CLIENT", r, 2.8f, 0.4f, 0.9f, 1.0f, 0.95f);
+  }
+  if (m->vs.state == MENU_VS_LOBBY && !m->vs.area_go && !m->vs.punch_open) { /* CHANGE CAR and CUSTOMIZE CAR, above LEAVE / STOP HOSTING */
     vs_button(m, VS_GARAGE, r);
     hud_ui_button(r[0], r[1], r[2], r[3], vs_lit(m, VS_GARAGE));
     vs_centred("CHANGE CAR", r, 2.8f, 1, 1, 1, 0.95f);
     vs_button(m, VS_CUSTOM, r);
     hud_ui_button(r[0], r[1], r[2], r[3], vs_lit(m, VS_CUSTOM));
     vs_centred("CUSTOMIZE CAR", r, 2.8f, 1, 1, 1, 0.95f);
+    vs_button(m, VS_PRACTICE, r);
+    hud_ui_button(r[0], r[1], r[2], r[3], vs_lit(m, VS_PRACTICE));
+    vs_centred("PRACTICE", r, 3.0f, 0.4f, 0.9f, 1.0f, 0.95f);
   }
-  if (m->vs.note[0]) hud_ui_text(m->vs.note, VS_LEFT, 584, 2.5f, 1, 0.85f, 0.4f, 1);
+  if (m->vs.note[0] && !m->vs.hosting && m->vs.state == MENU_VS_CONNECTING && strncmp(m->vs.note, "YOUR PUNCH CODE: ", 17) == 0) {
+    vs_button(m, VS_ROOMCODE, r);
+    hud_ui_button(r[0], r[1], r[2], r[3], vs_lit(m, VS_ROOMCODE));
+    if (m->vs.copy_hold > 0 && m->vs.copy_hold < 120) {
+      float p = (float)m->vs.copy_hold / 120.0f;
+      hud_ui_rect(r[0] + 2.0f, r[1] + r[3] - 6.0f, (r[2] - 4.0f) * p, 4.0f, 0.35f, 0.9f, 1.0f, 0.95f);
+    }
+    float npx = fminf(2.4f, (r[2] - 24.0f) / hud_ui_text_width(m->vs.note, 1.0f));
+    vs_centred(m->vs.note, r, npx, 1, 0.85f, 0.4f, 1);
+  } else if (m->vs.note[0]) {
+    hud_ui_text(m->vs.note, VS_LEFT, 584, 2.5f, 1, 0.85f, 0.4f, 1);
+  }
   if (m->vs.last_place) {
     char s[48];
     snprintf(s, sizeof s, "LAST RACE: %s OF %d", vs_place_name(m->vs.last_place), m->vs.last_n);
@@ -11388,10 +11579,13 @@ static void draw_vs(const menu_state *m, int clock, int bars, float screen_w, fl
     }
     if (!vs_glyphs(m, i)) hud_ui_text(m->vs.name[i], VS_RIGHT + 60, y + 7, 3.5f, 1, 1, 1, 1);
     hud_ui_text(m->vs.car[i], VS_RIGHT + 60, y + 35, 2.0f, 0.8f, 0.85f, 0.95f, 0.9f);
-    int is_ready = i == m->vs.host || (i == m->vs.me ? m->vs.ready : m->vs.ready_of[i]);
-    const char *tag = m->vs.racing[i] ? "RACING" : i == m->vs.host ? "HOST" : is_ready ? "READY" : "NOT READY";
+    int is_prac = i == m->vs.me ? m->vs.practice : m->vs.practice_of[i];
+    int is_ready = (i == m->vs.host && !is_prac) || (i == m->vs.me ? m->vs.ready : m->vs.ready_of[i]);
+    const char *tag = m->vs.racing[i] ? "RACING" : is_prac ? "PRACTICE" : i == m->vs.host ? "HOST" : is_ready ? "READY" : "NOT READY";
     hud_ui_text(tag, VS_RIGHT + VS_RIGHT_W - 12 - hud_ui_text_width(tag, 2.5f), y + 19, 2.5f,
-                m->vs.racing[i] ? 1.0f : is_ready ? 0.5f : 1.0f, m->vs.racing[i] ? 0.5f : is_ready ? 1.0f : 0.75f, m->vs.racing[i] || !is_ready ? 0.4f : 0.4f, 1);
+                is_prac ? 0.4f : m->vs.racing[i] ? 1.0f : is_ready ? 0.5f : 1.0f,
+                is_prac ? 0.9f : m->vs.racing[i] ? 0.5f : is_ready ? 1.0f : 0.75f,
+                is_prac ? 1.0f : m->vs.racing[i] || !is_ready ? 0.4f : 0.4f, 1);
   }
   /* the race: the host chooses */
   int host = vs_host(m);
@@ -11411,16 +11605,24 @@ static void draw_vs(const menu_state *m, int clock, int bars, float screen_w, fl
   }
   vs_button(m, VS_START, r);
   if (host) {
-    int ready = m->vs.n >= 2, waiting = 0, mism = 0;
+    int ready = m->vs.n >= 2, waiting = 0, mism = 0, any_prac = 0, others_ok = m->vs.n >= 2;
     for (int i = 0; i < m->vs.n; ++i) {
       ready &= !m->vs.racing[i];
       mism |= m->vs.mismatch[i];
+      any_prac |= m->vs.practice_of[i];
       waiting |= i != m->vs.me && !m->vs.racing[i] && !m->vs.ready_of[i];
+      if (i != m->vs.me) others_ok &= !m->vs.racing[i] && (m->vs.ready_of[i] || m->vs.practice_of[i]);
     }
+    int can_call = any_prac && others_ok && !mism && m->vs.n >= 2;
     ready &= !waiting && !mism;
     hud_ui_button(r[0], r[1], r[2], r[3], vs_lit(m, VS_START));
-    vs_centred(ready ? "START" : m->vs.n < 2 ? "WAITING FOR PLAYERS" : waiting ? "WAITING FOR PLAYERS TO READY UP" : "WAITING FOR THE RACE", r, ready ? 5.0f : 3.0f, 1, 1, 1,
-               ready ? 0.95f : 0.5f);
+    if (can_call) {
+      const char *lbl = m->vs.practice_call ? "CANCEL CALL" : "READY (CALL PRACTICE)";
+      vs_centred(lbl, r, 3.0f, m->vs.practice_call ? 0.5f : 0.4f, m->vs.practice_call ? 1.0f : 0.9f, m->vs.practice_call ? 0.4f : 1.0f, 0.95f);
+    } else {
+      vs_centred(ready ? "START" : m->vs.n < 2 ? "WAITING FOR PLAYERS" : waiting ? "WAITING FOR PLAYERS TO READY UP" : "WAITING FOR THE RACE", r, ready ? 5.0f : 3.0f, 1, 1, 1,
+                 ready ? 0.95f : 0.5f);
+    }
     if (vs_visible(m, VS_RULES)) {
       vs_button(m, VS_RULES, r);
       hud_ui_button(r[0], r[1], r[2], r[3], vs_lit(m, VS_RULES));
@@ -11432,6 +11634,15 @@ static void draw_vs(const menu_state *m, int clock, int bars, float screen_w, fl
     vs_button(m, VS_AUTO, r);
     hud_ui_button(r[0], r[1], r[2], r[3], vs_lit(m, VS_AUTO));
     vs_centred(m->vs.auto_ready ? "AUTO READY: ON" : "AUTO READY: OFF", r, 2.6f, 1, 1, 1, 0.95f);
+  }
+  if (m->vs.copy_toast > 0 && m->vs.copy_msg[0]) {
+    float ta = m->vs.copy_toast < 20 ? (float)m->vs.copy_toast / 20.0f : 1.0f;
+    const char *msg = m->vs.copy_msg;
+    float tpx = 3.0f, tw = hud_ui_text_width(msg, tpx) + 48.0f, th = 52.0f;
+    float tx = 512.0f - tw * 0.5f, ty = 640.0f;
+    hud_ui_rect(tx, ty, tw, th, 0.05f, 0.08f, 0.12f, 0.92f * ta);
+    hud_ui_rect(tx, ty, tw, 3.0f, m->vs.copy_err ? 1.0f : 0.35f, m->vs.copy_err ? 0.45f : 0.9f, m->vs.copy_err ? 0.2f : 1.0f, ta);
+    hud_ui_text(msg, tx + 24.0f, ty + (th - 7.0f * tpx) * 0.5f, tpx, 1.0f, 1.0f, 1.0f, ta);
   }
   hud_ui_end();
   /* the names as the card has them, in font 5's glyphs (over the rows the UI drew; the UI's
@@ -11529,7 +11740,8 @@ int menu_vs_status(const menu_state *m) {
   }
   /* (on the stars screen as if still racing: the host's START waits for it) */
   if (m->screen == MENU_VS_STAR) return 1;
-  if (m->screen != MENU_VS_AREA) return m->vs.state < MENU_VS_LOADING ? (m->vs.me != m->vs.host && m->vs.ready ? MENU_VS_READY : 0) : m->vs.loaded ? MENU_VS_LOADED : 1;
+  if (m->vs.practice) return MENU_VS_PRACTICE;
+  if (m->screen != MENU_VS_AREA) return m->vs.state < MENU_VS_LOADING ? ((m->vs.me == m->vs.host ? m->vs.practice_call : m->vs.ready) ? MENU_VS_READY : 0) : m->vs.loaded ? MENU_VS_LOADED : 1;
   if (m->vs.area_final >= 0 && m->vs.me == m->vs.host) return MENU_VS_FINAL + m->vs.area_final;
   if (m->vs.voted) return (m->vs.voted == 2 ? MENU_VS_OMAKASE : MENU_VS_VOTED) + m->vs.vote;
   return MENU_VS_CHOOSING + m->vs.item;
@@ -12735,6 +12947,14 @@ static void step(menu_state *m) {
     m->sel = m->ten_face_lv = m->ten_level < m->ten_levels ? m->ten_level : m->sel;
     return;
   }
+  if (back && m->screen == MENU_COURSE && m->vs.practice && m->from < 0 && !m->slide) {
+    snd_menu(SND_CANCEL);
+    m->vs.practice = 0;
+    m->vs.ready = 0;
+    m->game = MENU_GAME_VS;
+    go(m, MENU_VS);
+    return;
+  }
   if (back && m->screen > MENU_MAKER && m->screen <= MENU_BGM && m->from < 0 && m->rot_speed == 0.0f && !m->slide && !m->vs.day) {
     snd_menu(SND_CANCEL);
     car_select_enter(m, m->screen == MENU_COURSE ? MENU_GAME : m->screen - 1); /* (the course select is the time attack's first) */
@@ -13712,6 +13932,7 @@ void menu_draw(const menu_state *m, float screen_w, float screen_h, void (*draw3
       if (f > LOADING_POP) a *= 0.725f + 0.275f * cosf((float)(f - LOADING_POP) * (2.0f * (float)M_PI / 60.0f));
       anm_draw_xf(ID.loading, f < LOADING_POP ? f : LOADING_POP, a * fade, LOADING_PRE_DX, 0, 1, NULL, 0);
     }
+    if (m->vs.challenger_t > 0) menu_vs_challenger_draw(m, screen_w, screen_h);
     return;
   }
   if (m->screen == MENU_VS) {
@@ -13798,6 +14019,7 @@ void menu_draw(const menu_state *m, float screen_w, float screen_h, void (*draw3
   if (!m->deciding) hud_draw_menu_keys(screen_w, screen_h, m->key_held, 1, 1);
   if (!m->deciding && m->screen == MENU_COURSE && m->from < 0) draw_traffic(m, screen_w, screen_h);
   if (!m->deciding && free_key_on(m) && m->from < 0) draw_free_key(screen_w, screen_h);
+  if (m->vs.challenger_t > 0) menu_vs_challenger_draw(m, screen_w, screen_h);
   if (black > 0.0f) anm_fill(0, 0, 0, black);
   if (m->flash) anm_fill(1, 1, 1, (float)m->flash / FLASH_LEN);
 }

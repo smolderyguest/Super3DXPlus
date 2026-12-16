@@ -1,6 +1,9 @@
 package com.wmmt.port;
 
 import android.app.Activity;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
 import android.hardware.Sensor;
 import android.hardware.SensorEvent;
 import android.hardware.SensorEventListener;
@@ -673,6 +676,26 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback, Se
         bgmNextName = null;
       }
     });
+  }
+
+  void copyText(final String text) {
+    runOnUiThread(() -> {
+      try {
+        ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+        if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("Super3DX+", text));
+      } catch (Exception e) {}
+    });
+  }
+
+  String pasteText() {
+    try {
+      ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+      if (cm != null && cm.hasPrimaryClip() && cm.getPrimaryClip() != null && cm.getPrimaryClip().getItemCount() > 0) {
+        CharSequence cs = cm.getPrimaryClip().getItemAt(0).coerceToText(this);
+        if (cs != null) return cs.toString();
+      }
+    } catch (Exception e) {}
+    return "";
   }
 
   void fail(final String msg) {

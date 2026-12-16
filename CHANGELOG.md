@@ -2,6 +2,16 @@
 
 What Super3DX+ adds or changes compared with [Re3DX+](NOTICE.md). Longer explanations are in `docs/`.
 
+## 1.2.4.1
+
+**Versus: protocol 177** (adds the lobby's PRACTICE status and READY (CALL PRACTICE) signal, adds hole-punching online versus method): it does not race 1.2.4 (176) or older. Updating: setup.bat automatically re-runs the extras (menu_extra.bin) and sound steps (seconds each); no full conversion needed.
+
+- **Versus lobby: PRACTICE while waiting.** Any player in a LAN or online lobby can press PRACTICE to drive Solo Time Attack on any course while waiting for others to join or ready up; the lobby shows PRACTICE on their row. When all other players are READY or in PRACTICE, the host's START button becomes READY (CALL PRACTICE)—pressing it recalls everyone from Practice with the arcade's "HERE COMES A NEW CHALLENGER" overlay (menu_layout_challenger / cons_use_buyin) and sound (challeng / challeng2) before starting the vote.
+
+- **Online versus: STUN UDP hole-punching (PUNCH CLIENT).** When UPnP fails on a home router (Cone NAT), hosts no longer need manual port forwarding: the connecting client's screen displays YOUR PUNCH CODE (from STUN), and the host can enter it under PUNCH CLIENT → PUNCH to open a direct UDP path between both routers. Works on home Wi-Fi/wired routers across Windows, Linux, macOS, Pi, and Android (cellular CGNAT / Symmetric NAT still requires a relay/VPN).
+
+- **Room & punch code clipboard shortcut (PC and Android).** Holding click/touch—or focusing and holding OK on a controller/keyboard—for 2 seconds on the ROOM CODE or YOUR PUNCH CODE box copies the 15-digit code to the clipboard; holding 2 seconds on the SERVER ADDRESS OR ROOM CODE or CLIENT PUNCH CODE input box pastes and validates a 15-digit code from the clipboard.
+
 ## 1.2.4
 
 **Versus: protocol 176** (the host's GAME SETTINGS travel with its start): it does not race 1.2.3 or older. **Updating:** no full conversion from 1.2.0 or newer: the setup's update builds the game, redoes the menu_extra.bin and HUD steps and converts four music tracks (seconds each).

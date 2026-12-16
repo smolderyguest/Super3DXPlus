@@ -833,6 +833,8 @@ static int game(void *arg) {
     {
       int act = app_net_act(); /* the network options' buttons */
       if (act == 3) SDL_SetClipboardText(app_net_diag());
+      if (act == 4) SDL_SetClipboardText(app_vs_invite());
+      if (act == 5) { char *c = SDL_GetClipboardText(); app_vs_paste(c ? c : ""); if (c) SDL_free(c); }
 #ifdef _WIN32
       if (act == 1) firewall_repair();
       if (act == 2) ShellExecuteA(NULL, "open", app_save_folder(), NULL, NULL, SW_SHOWNORMAL); /* (log.txt is in it) */
