@@ -2,7 +2,7 @@
 
 What Super3DX+ adds or changes compared with [Re3DX+](NOTICE.md). Longer explanations are in `docs/`.
 
-## 1.2.4.1
+## 1.2.5
 
 **Versus: protocol 177** (adds the lobby's PRACTICE status and READY (CALL PRACTICE) signal, adds hole-punching online versus method): it does not race 1.2.4 (176) or older. Updating: setup.bat automatically re-runs the extras (menu_extra.bin) and sound steps (seconds each); no full conversion needed.
 
