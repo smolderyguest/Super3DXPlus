@@ -2699,7 +2699,9 @@ int app_init(const char *data_dir, int fb_width, int fb_height, float screen_w, 
     G.rp.range[WPK_LONG] = 6500.0f;
     G.rp.no_gloss = G.no_over = G.no_sharp = 1;
     G.low_memory = 1;
+#ifndef WMMT_LITE
     wpk_tex_half(1); /* the maps' textures alone were 153 MB of its 512 */
+#endif /* (Lite: tools/lite_data.py made them small already; halved again they were a blur) */
   }
   if (G.console) {
     /* GPU and memory to spare: the maps drawn much further (the arcade's own long range) */

@@ -9005,6 +9005,9 @@ void menu_init(menu_state *m) {
   m->mip = 2;
   /* (the SSAO off: its 20 ms on the Mi 6 cost the 60 fps) */
   m->hd_tex = 1, m->bloom_on = 0, m->ssao_on = 0, m->wet_on = 0, m->paint_on = 1, m->aa4 = 0, m->aa_mode = 1, m->rscale = 6, m->loader_on = 1;
+#ifdef WMMT_LITE
+  m->smooth_on = 0, m->out_scale = 3; /* (Lite, old phones: the game's own 60 Hz without the in-between frames, and the screen drawn at 75% and scaled up; both in OPTIONS > DISPLAY) */
+#endif
   m->pc_api = MENU_PC_API_VULKAN, m->pc_pace = MENU_PC_PACE_AUTO, m->pc_log = 0;
   m->garage_changed = 0;
   m->game = MENU_GAME_TA;
