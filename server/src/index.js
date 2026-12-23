@@ -204,7 +204,7 @@ function runSamples(run) {
   const step = v.getUint32(16 + 4 * areas, true); // (the sampling step: 3 in every run the arcade records; 0 crashes the game that races it)
   if (step < 1 || step > 60) return 0;
   const n = v.getUint32(20 + 4 * areas, true);
-  if (n < 2 || n > 12000 || run.length !== 28 + 4 * areas + SAMPLE * n) return 0; // (10 minutes: twice the longest race, and its check stays a few ms of the request's CPU)
+  if (n < 2 || n > 36000 || run.length !== 28 + 4 * areas + SAMPLE * n) return 0; // (30 minutes: the long Tokyo and Kanagawa runs take 12, and its check stays a few ms of the request's CPU)
   let sum = 0;
   for (let i = 0; i + 4 < run.length; i++) sum = (sum + run[i]) >>> 0;
   if (sum !== v.getUint32(run.length - 4, true)) return 0;
