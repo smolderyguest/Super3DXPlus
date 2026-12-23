@@ -196,10 +196,10 @@ By hand: `python platform/android/build_apk.py --sdk <Android SDK> --jdk <JDK> -
 A second app, `<pkg>.lite` ("Super3DX+ Lite"), installs beside the full one: Android 5 and up, 32-bit (armeabi-v7a) and 64-bit ARM, OpenGL ES 3
 or 2 without MSAA (no Vulkan), OpenSL ES sound, and the phone's own cuts (shorter map ranges, no reflections, mirror, speed blur or HQ pass);
 SCREEN RESOLUTION starts at 75% and MOTION INTERPOLATION off (both in OPTIONS > DISPLAY). Its data is made smaller first (3.2 GB to about
-1.24 GB; the APK about 580 MB):
+1.17 GB; the APK about 525 MB):
 
 ```
-python tools/lite_data.py data build/lite-data          # map textures at most 64, cars and wheels 128, big menu pictures at half size, music ogg q-1, movies 640 wide
+python tools/lite_data.py data build/lite-data          # map textures at most 64, cars and wheels 128, big menu pictures at half size, music ogg q0, movies 640 wide
 python platform/android/build_apk.py --lite --sdk <Android SDK> --jdk <JDK> --pkg com.wmmt.port.export --embed build/lite-data --out Super3DXPlus-Lite.apk
 ```
 

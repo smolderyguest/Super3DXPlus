@@ -9,7 +9,7 @@
     expected one (the textures one run, nothing else in it) is copied as it is.
   menu.bin, menu_extra.bin: the sprites zlib-packed, and those of --half-area pixels or more (the backgrounds and big pictures)
     kept at half the size each way, flagged in their size's top bit (anm.c ANM_HALF draws them at the full size).
-  sound/bgm: the .ogg (bgm.c decodes it on Android too) (Vorbis q-1, about 45 kbit/s); the .m4a left out (the app does not play it).
+  sound/bgm: the .ogg (bgm.c decodes it on Android too) (Vorbis q0, about 64 kbit/s; ffmpeg does not take a negative q); the .m4a left out (the app does not play it).
   the attract movies: the .mp4 (Android's) 640 wide, H.264 baseline; the .wmv (the PC's) left out.
   everything else copied.
 """
@@ -223,7 +223,7 @@ def media(src, dst, kind):
     if not FFMPEG:
         sys.exit("ffmpeg not found (set FFMPEG)")
     if kind == "ogg":
-        args = ["-vn", "-map_metadata", "0", "-c:a", "libvorbis", "-q:a", "-1", "-ac", "2", "-ar", "44100"]
+        args = ["-vn", "-map_metadata", "0", "-c:a", "libvorbis", "-q:a", "0", "-ac", "2", "-ar", "44100"]
     else:
         args = ["-vf", "scale=640:-2", "-c:v", "libx264", "-profile:v", "baseline", "-level", "3.0", "-pix_fmt", "yuv420p",
                 "-crf", "30", "-preset", "slow", "-c:a", "aac", "-b:a", "64k", "-ac", "2", "-movflags", "+faststart"]
