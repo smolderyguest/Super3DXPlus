@@ -2,6 +2,8 @@
 
 ## 1.3.3
 
+- **Touch: the time attack ranking can be opened.** Press and hold the chosen course card for half a second. On the ranking, the arrow
+  keys change the course and the back key goes back to the card. A short tap still picks the course.
 - **10 out run: the rival's banner no longer runs "N racer" into a long name** ("1 racvs Kochan"). As in the arcade, the round is set
   closer, more so before the five longest names, and the name sits where the arcade puts it.
 - **Ghost Versus Battle: a rival no longer stops dead on the finish line.** The game records a run only up to the goal, so a ghost

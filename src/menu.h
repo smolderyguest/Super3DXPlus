@@ -153,6 +153,7 @@ typedef struct {
   int extras_row; /* the EXTRAS list's row */
   int rank_view, rank_view_t0; /* the ranking viewer (MENU_RANKVIEW, DOWN on the time attack's course select): its course (course_for's round), and the clock when it was shown */
   int rank_card, rank_pos; /* ... the course select's card and its place on screen, to go back to */
+  void *rank_hold; int rank_hold_n; float rank_hold_x, rank_hold_y; /* a finger held on the chosen course card (touch's way to the ranking): its id, frames, place */
   /* EXTRAS' CAR VIEWER (menu.c viewer_*): the car, the camera, the settings (mode .. info kept with the options) */
   struct {
     int pick;                      /* its car being chosen: 1 from EXTRAS, 2 from CHANGE CAR (the car on hand put back after, in keep) */

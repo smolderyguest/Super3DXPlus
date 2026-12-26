@@ -409,16 +409,16 @@ static void shot_check(double t) {
   }
 }
 
-/* MT3DX_TAP="<s>:<x>,<y>;<s>:<x>,<y>...": a tap (1024 x 768 px, the touch screen's) at those seconds of running */
+/* MT3DX_TAP="<s>:<x>,<y>[,<hold s>];...": a tap (1024 x 768 px, the touch screen's) at those seconds of running, the finger kept down 0.15 s or hold s */
 static void tap_check(double t) {
   static int init, n;
-  static struct { double at; float x, y; int stage; } tp[32];
+  static struct { double at, hold; float x, y; int stage; } tp[32];
   if (!init) {
     init = 1;
     for (const char *s = getenv("MT3DX_TAP"); s && *s && n < 32; s = strchr(s, ';') ? strchr(s, ';') + 1 : NULL) {
-      double a;
+      double a, h = 0.15;
       float x, y;
-      if (sscanf(s, "%lf:%f,%f", &a, &x, &y) == 3) tp[n].at = a, tp[n].x = x, tp[n].y = y, ++n;
+      if (sscanf(s, "%lf:%f,%f,%lf", &a, &x, &y, &h) >= 3) tp[n].at = a, tp[n].hold = h, tp[n].x = x, tp[n].y = y, ++n;
     }
   }
   for (int i = 0; i < n; ++i) {
@@ -426,7 +426,7 @@ static void tap_check(double t) {
       tp[i].stage = 1;
       fprintf(stderr, "tap %.0f,%.0f at %.1f s (screen %d)\n", tp[i].x, tp[i].y, t, app_screen());
       app_touch((void *)(intptr_t)1, TOUCH_BEGAN, tp[i].x, tp[i].y);
-    } else if (tp[i].stage == 1 && t >= tp[i].at + 0.15) {
+    } else if (tp[i].stage == 1 && t >= tp[i].at + tp[i].hold) {
       tp[i].stage = 2;
       app_touch((void *)(intptr_t)1, TOUCH_ENDED, tp[i].x, tp[i].y);
     }

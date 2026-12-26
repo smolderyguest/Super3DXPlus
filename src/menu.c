@@ -504,7 +504,7 @@ static void draw_rankview(const menu_state *m, float screen_w, float screen_h) {
   hud_ui_begin(screen_w, screen_h);
   hud_ui_text("LEFT / RIGHT / VIEW: COURSE     BACK: EXIT", 24.0f, 470.0f * 1.6f - 30.0f, 1.6f, 1, 1, 1, 0.8f);
   hud_ui_end();
-  hud_draw_menu_keys(screen_w, screen_h, m->key_held, 0, 1);
+  hud_draw_menu_keys(screen_w, screen_h, m->key_held, 1, 1); /* (touch: the arrow keys go through the courses, the back key out) */
 }
 
 /* ---- the car select (clSeqCardMakerSelectThread, clseqCardCarSelectThread,
@@ -9146,6 +9146,7 @@ void menu_garage_reset(menu_state *m) {
 }
 
 static void go(menu_state *m, int screen) {
+  m->rank_hold = NULL;
   optl_hold = 0; /* (a list a swipe moved: back to following its selection) */
   m->screen = screen;
   m->vs.caret = m->vs.sel_a = -1, m->vs.drag = 0; /* (the join screen's field: its caret at the end) */
@@ -9292,6 +9293,7 @@ static int optl_swipe(menu_state *m, void *id, int phase, float x, float y) {
   return 1;
 }
 
+static int tap_dir(const menu_state *m);
 void menu_touch(menu_state *m, void *id, int phase, float x, float y) {
   if (phase == TOUCH_BEGAN) m->ctl_touch = 1;
   if (m->finish) {
@@ -9325,6 +9327,15 @@ void menu_touch(menu_state *m, void *id, int phase, float x, float y) {
       if (on && m->screen >= MENU_MAKER) m->back = 1;
       return;
     }
+  }
+  if (id && id == m->rank_hold) { /* the finger on the chosen course card: let go soon, a tap (the course chosen); slid away, nothing; held, menu_step opens the ranking */
+    const float tx = x * 640.0f / 1024.0f, ty = y * 480.0f / 768.0f;
+    if (phase == TOUCH_MOVED && hypotf(tx - m->rank_hold_x, ty - m->rank_hold_y) > 24.0f) m->rank_hold = NULL;
+    if (phase == TOUCH_ENDED) {
+      m->rank_hold = NULL;
+      m->tap_x = m->rank_hold_x, m->tap_y = m->rank_hold_y, m->tap = 1;
+    }
+    return;
   }
   if (fld_touch(m, phase, x, y)) return; /* (the online join screen's field: its caret and selection) */
   if (!m->pause.open && (phase != TOUCH_BEGAN || hud_menu_key(x, y) == 0) && optl_swipe(m, id, phase, x, y)) return; /* (a list that scrolls: moved by a swipe) */
@@ -9405,6 +9416,10 @@ void menu_touch(menu_state *m, void *id, int phase, float x, float y) {
   /* to the arcade's 640x480 screen */
   m->tap_x = x * 640.0f / 1024.0f;
   m->tap_y = y * 480.0f / 768.0f;
+  if (m->screen == MENU_COURSE && !m->deciding && m->from < 0 && id && tap_dir(m) == 0) { /* the chosen card: a tap when the finger comes off, the ranking when held */
+    m->rank_hold = id, m->rank_hold_n = 0, m->rank_hold_x = m->tap_x, m->rank_hold_y = m->tap_y;
+    return;
+  }
   m->tap = 1;
 }
 
@@ -15782,6 +15797,12 @@ static void step(menu_state *m) {
     go(m, MENU_VS);
     m->bars = 1;
     m->vs.held = 0;
+    return;
+  }
+  if (m->screen == MENU_COURSE && m->rank_hold && ++m->rank_hold_n >= 30) { /* touch: a finger held half a second on the chosen card, as DOWN */
+    m->rank_hold = NULL;
+    snd_menu(SND_SELECT);
+    rankview_enter(m);
     return;
   }
   if (m->screen == MENU_COURSE && in.dy > 0 && !in.ok) { /* DOWN: the chosen course's ranking (the arrow under its card) */
