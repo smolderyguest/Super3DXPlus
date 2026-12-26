@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- **Card import takes Japan version cards (issue 183).** card-import refused every 3DX+ card the Japan version wrote ("not a 3DX+ card"):
+  it knew only the Export version's card mark. Both are read now (their keys are the same).
+
 ## 1.3.3
 
 - **Touch: the time attack ranking can be opened.** Press and hold the chosen course card for half a second. On the ranking, the arrow
