@@ -19,6 +19,7 @@
 #include "storypre.h"
 #include "storysel.h"
 #include "storybgm.h"
+#include "storynight.h"
 #include "tendb.h"
 #include "sttune.h"
 #include "steff.h"
@@ -442,12 +443,8 @@ static void draw_back(int anim, int frame, float fade) {
   if (z > 1.0f) photo_bg = 1;
 }
 
-static void draw_ranking(const menu_state *m) {
-  int t = m->t;
-  float fade = 1.0f;
-  if (t < FADE) fade = (float)t / FADE;
-  else if (t > RANKING_LEN) fade = 1.0f - (float)(t - RANKING_LEN) / FADE;
-  int course = course_for(m, m->demo);
+/* the ranking of course (its plates sliding in by t; fade the whole screen's) */
+static void draw_ranking_at(const menu_state *m, int course, int t, float fade) {
   anm_swap bg = { R.bg_template, anm_sprite(COURSE_BG[course]) };
   draw_photo_bg(&bg, fade);
   anm_swap head[2] = { { R.name_template, anm_sprite(COURSE_NAME[course]) }, { R.waku_template, R.name_waku } };
@@ -457,13 +454,57 @@ static void draw_ranking(const menu_state *m) {
   int real = 0;
   const menu_rank_row *rows;
   const int nrows = menu_rank_view(m, key, &rows);
-  while (real < nrows && real < 10 && rows[real].ms <= DEFAULT_TIME_MS) real++;
+  while (real < nrows && real < 10 && rows[real].ms > 0) real++; /* (the runs kept, of any time: the fresh ten fill the rest) */
   for (int k = 1; k <= 10; ++k) {
     int start = 13 + 2 * (k - 1);
     if (t < start) continue;
     int f = 11 + t - start;
     draw_plate(k, f < 49 ? f : 49, fade, k <= real ? &rows[k - 1] : NULL);
   }
+}
+
+static void draw_ranking(const menu_state *m) {
+  int t = m->t;
+  float fade = 1.0f;
+  if (t < FADE) fade = (float)t / FADE;
+  else if (t > RANKING_LEN) fade = 1.0f - (float)(t - RANKING_LEN) / FADE;
+  draw_ranking_at(m, course_for(m, m->demo), t - m->rank_view_t0, fade);
+}
+
+/* ---- the ranking viewer (MENU_RANKVIEW): DOWN on the time attack's course select shows the chosen course's ranking, the attract loop's screen,
+ * held until BACK, which goes back to the card; LEFT, RIGHT or the VIEW button go through the courses (the attract loop's own: VIEW there too) */
+static void go(menu_state *m, int screen);
+static void rankview_enter(menu_state *m) {
+  const int id = car_course_id(car_card_course(m->sel));
+  m->rank_card = m->sel, m->rank_pos = m->course_pos;
+  go(m, MENU_RANKVIEW);
+  m->rank_view_t0 = 0;
+  m->rank_view = 0;
+  for (int i = 0; i < CAR_COURSE_IDS; ++i)
+    if (ORDER_TO_COURSE[i] == id) m->rank_view = i;
+  if (getenv("MT3DX_LOG")) fprintf(stderr, "ranking view: course id %d (card %d)\n", id, m->rank_card);
+}
+static void rankview_turn(menu_state *m, int d) {
+  m->rank_view = ((m->rank_view + d) % CAR_COURSE_IDS + CAR_COURSE_IDS) % CAR_COURSE_IDS;
+  m->rank_view_t0 = m->t;
+  snd_menu(SND_CURSOR);
+  if (getenv("MT3DX_LOG")) fprintf(stderr, "ranking view: course id %d\n", course_for(m, m->rank_view));
+}
+static void rankview_step(menu_state *m, const menu_in *in) {
+  if (in->back) {
+    snd_menu(SND_CANCEL);
+    go(m, MENU_COURSE);
+    m->sel = m->rank_card, m->course_pos = m->rank_pos; /* (the card and the strip as they were) */
+    return;
+  }
+  if (in->dx || in->view) rankview_turn(m, in->dx ? in->dx : 1);
+}
+static void draw_rankview(const menu_state *m, float screen_w, float screen_h) {
+  draw_ranking_at(m, course_for(m, m->rank_view), m->t - m->rank_view_t0, m->t < FADE ? (float)(m->t + 1) / FADE : 1.0f);
+  hud_ui_begin(screen_w, screen_h);
+  hud_ui_text("LEFT / RIGHT / VIEW: COURSE     BACK: EXIT", 24.0f, 470.0f * 1.6f - 30.0f, 1.6f, 1, 1, 1, 0.8f);
+  hud_ui_end();
+  hud_draw_menu_keys(screen_w, screen_h, m->key_held, 0, 1);
 }
 
 /* ---- the car select (clSeqCardMakerSelectThread, clseqCardCarSelectThread,
@@ -1431,6 +1472,7 @@ static void draw_topbar(int bars, float fade, const anm_swap *mes) {
  * race's line, the random one kept where it has none */
 static int bgm_set(const menu_state *m);
 void menu_story_song(menu_state *m, int race) {
+  if (race > 0 && m->story_day == 2) return; /* (the player's own song: the second race too) */
   if (m->story_pick < 0 || m->story_pick > 111 || race < 0 || race > 1) return;
   int line = STORYBGM[m->story_pick][race][bgm_set(m)];
   if (line > 0) m->song = line;
@@ -1647,6 +1689,13 @@ const char *menu_bgm(const menu_state *m, int racing) {
     return MUSIC_RESULT;
   if (m->dress_free) return MUSIC_ENTRY;
   return m->music ? MUSIC_SELECT : MUSIC_ENTRY;
+}
+
+/* whether the music the menus play now is their own (the entry, select and result tunes: MENU MUSIC VOLUME's, issue 175), not a race song
+ * (MUSIC TEST, the BGM select's preview, a ghost battle's fly-in) */
+int menu_bgm_is_menus(const menu_state *m) {
+  const char *t = menu_bgm(m, 0);
+  return t && (!strcmp(t, MUSIC_ENTRY) || !strcmp(t, MUSIC_SELECT) || !strcmp(t, MUSIC_RESULT));
 }
 
 /* the cards' layout: a versus' its own (menu_layout_yn_day_vs: higher, the players' dots under) */
@@ -2764,6 +2813,7 @@ static int page_rows(menu_state *m, int page, orow r[16]) {
     if (m->fps_row) r[n++] = (orow){ "60 FPS LOCK", "Asks for a 60hz screen - helps on 90/120hz phones with VSync issues (Android 11+)", OK_SWITCH, &m->lock60 };
     if (m->hq_rows && m->dynres_row) r[n++] = (orow){ "DYNAMIC RESOLUTION", "Lowers the resolution during a race when the game can't hold 60fps.\nOff keeps the resolution and lowers effects instead.", OK_SWITCH, &m->dyn_res };
     if (m->win_row) r[n++] = (orow){ "BLACK LEVEL", "Adjust the picture if it looks too dark or washed out.", OK_DISPLAY, NULL };
+    r[n++] = (orow){ "REFUSING CHALLENGERS", "The \"Refusing challengers\" sign at the bottom of the screen in single player races.", OK_SWITCH, &m->refuse_on };
   } else {
     r[n++] = (orow){ "TEXTURES", "How sharp the road and scenery looks in the distance (mipmaps)", OK_MIP, &m->mip };
     if (m->aniso_row) r[n++] = (orow){ "ANISOTROPIC FILTERING", "How sharp the textures look at glancing angles. Lower is faster.\nTakes effect at next start.", OK_STEP, &m->aniso, 4, ANISO_NAME };
@@ -3502,9 +3552,11 @@ static const char *const VOL_NOTE[VOL_ROWS] = { "Volume of all game audio.", "Vo
 #define VOL_BAR_X 250.0f
 #define VOL_CELL 32.0f
 /* the MUSIC page's rows */
-enum { MUS_TEST, MUS_MENU, MUS_ROWS };
-static const char *const MUS_NAME[MUS_ROWS] = { "MUSIC TEST", "MENU MUSIC" };
-static const char *const MUS_NOTE[MUS_ROWS] = { "Press left or right to play any of the game's songs.", "Change which version's music plays in the menus. 3DX+ is the original." };
+enum { MUS_TEST, MUS_LEVEL, MUS_MENU, MUS_ROWS };
+static const char *const MUS_NAME[MUS_ROWS] = { "MUSIC TEST", "MENU MUSIC VOLUME", "MENU MUSIC" };
+static const char *const MUS_NOTE[MUS_ROWS] = { "Press left or right to play any of the game's songs.",
+                                                "Volume of the music in the menus only. The race music keeps MUSIC VOLUME.",
+                                                "Change which version's music plays in the menus. 3DX+ is the original." };
 static int music_rows(const menu_state *m) { return m->menu_music_have ? MUS_ROWS : MUS_MENU; } /* (MENU MUSIC: only with the older versions' files) */
 
 static void volume_enter(menu_state *m) {
@@ -3547,6 +3599,14 @@ static void music_step(menu_state *m, const menu_in *in) {
     if (!d) return;
     m->menu_music = (m->menu_music + d + MENU_MUSICS) % MENU_MUSICS, m->garage_changed = 1;
     m->music_test = 0; /* (heard at once: the song tested stops) */
+    snd_menu(SND_CURSOR);
+    return;
+  }
+  if (m->music_row == MUS_LEVEL) {
+    const int v = m->menu_vol + in->dx;
+    if (!in->dx || v < 0 || v > 10) return;
+    m->menu_vol = v, m->garage_changed = 1;
+    m->music_test = 0; /* (the menus' own music, heard at the new level) */
     snd_menu(SND_CURSOR);
     return;
   }
@@ -3611,7 +3671,10 @@ static void draw_music(const menu_state *m, int bars, float screen_w, float scre
     const float y = VOL_Y0 + VOL_DY * (float)r;
     const int row_on = r == m->music_row, p = r == MUS_TEST ? pic : -1; /* (a song's title is a picture, drawn after the text below) */
     const float g = row_on ? 0.75f : 1.0f, b = row_on ? 0.4f : 1.0f;
-    const char *s = r == MUS_TEST ? MUSIC_TEST[m->music_test].name : MENU_MUSIC_NAME[m->menu_music >= 0 && m->menu_music < MENU_MUSICS ? m->menu_music : 0];
+    char pct[8];
+    snprintf(pct, sizeof pct, m->menu_vol > 0 ? "%d%%" : "OFF", m->menu_vol * 10);
+    const char *s = r == MUS_TEST ? MUSIC_TEST[m->music_test].name : r == MUS_LEVEL ? pct
+                                  : MENU_MUSIC_NAME[m->menu_music >= 0 && m->menu_music < MENU_MUSICS ? m->menu_music : 0];
     vol_row_draw(MUS_NAME[r], r, row_on);
     hud_ui_text("<", VOL_BAR_X * k, (y - 8.0f) * k, 3.0f, 1, g, b, 1);
     if (p < 0) hud_ui_text(s, (VOL_BAR_X + 24.0f) * k, (y - 8.0f) * k, 3.0f, 1, 1, 1, 1);
@@ -3775,13 +3838,15 @@ static void race_defaults_keep_gears(void) {
   }
 }
 static int bind_is_speed(int ctx, int row) { return ctx == BIND_RACE && row == RS_ROW; }
-static int bind_rows(int ctx) { return ctx == BIND_LAYOUTS ? BL_N - 1 : ctx == BIND_FFB ? FR_COUNT : ctx == BIND_CONTEXTS ? BA_COUNT + 3 : ctx == BIND_RACE ? 10 : ctx == BIND_GEARS ? 8 : bind_actions(ctx); } /* (the AXES list: the axes, then the steering filter's switch and its two numbers) */
-/* the filter's number of a row of the AXES list past the switch (half steps, 0..20) */
+static int bind_rows(int ctx) { return ctx == BIND_LAYOUTS ? BL_N - 1 : ctx == BIND_FFB ? FR_COUNT : ctx == BIND_CONTEXTS ? BA_COUNT + 4 : ctx == BIND_RACE ? 10 : ctx == BIND_GEARS ? 8 : bind_actions(ctx); } /* (the AXES list: the axes, then the steering filter's switch and its two numbers) */
+/* the filter's number of a row of the AXES list past the switch (half steps, 0..20); +3 STEERING AUTO-CENTER (0..10); FV_BTN the RACE list's
+ * BUTTON STEERING SPEED (1..10, whole steps) */
+#define FV_BTN 99
 static int *filter_value(menu_state *m, int row) {
-  return row == BA_COUNT + 1 ? &m->filter_smooth : row == BA_COUNT + 2 ? &m->filter_counter : &m->btn_steer; /* (+3: the buttons' steering speed, 1..10, whole steps) */
+  return row == BA_COUNT + 1 ? &m->filter_smooth : row == BA_COUNT + 2 ? &m->filter_counter : row == BA_COUNT + 3 ? &m->auto_center : &m->btn_steer;
 }
 static void filter_step(menu_state *m, int row, int by, int wrap) {
-  int *v = filter_value(m, row), to = *v + by, hi = row == BA_COUNT + 3 ? 10 : 20, lo = row == BA_COUNT + 3 ? 1 : 0;
+  int *v = filter_value(m, row), to = *v + by, hi = row == FV_BTN || row == BA_COUNT + 3 ? 10 : 20, lo = row == FV_BTN ? 1 : 0;
   if (to > hi) to = wrap ? lo : hi;
   if (to < lo) to = lo;
   if (to != *v) *v = to, m->garage_changed = 1, snd_menu(SND_CURSOR);
@@ -3919,8 +3984,19 @@ static void axis_apply(menu_state *m, int axis) {
  * press brings the key lists back. Rows in bind_row; a tap sends the row (select) and the value (tab). ---- */
 static int bind_touch(const menu_state *m) { return option_touch() && m->ctl_touch; }
 static const char *const TC_STEER[HUD_STEER_MODES] = { "BUTTONS", "GYRO", "WHEEL", "STICK" };
-enum { TC_STEERING, TC_SENS, TC_PEDALS, TC_TACH, TC_ALPHA, TC_LAYOUT, TC_ROWS };
-static const char *const TC_NAME[TC_ROWS] = { "STEERING", "SENSITIVITY", "SLIDER PEDALS", "CENTER TACH", "BUTTON OPACITY", "TOUCH LAYOUT" };
+enum { TC_STEERING, TC_SENS, TC_CURVE, TC_CENTER, TC_PEDALS, TC_TACH, TC_ALPHA, TC_LAYOUT, TC_ROWS };
+static const char *const TC_NAME[TC_ROWS] = { "STEERING", "SENSITIVITY", "CURVE", "AUTO-CENTER", "SLIDER PEDALS", "CENTER TACH", "BUTTON OPACITY", "TOUCH LAYOUT" };
+/* the value a bar row holds (SENSITIVITY: the gyro's, or the touch keys' speed with BUTTONS), its lowest, and whether it is greyed (not for this steering) */
+static int *tc_bar(menu_state *m, int row, int *lo, int *dim) {
+  *lo = 1, *dim = 0;
+  switch (row) {
+  case TC_SENS: *dim = m->gyro != HUD_STEER_GYRO && m->gyro != HUD_STEER_KEYS; return m->gyro == HUD_STEER_GYRO ? &m->gyro_sens : &m->touch_speed;
+  case TC_CURVE: *lo = 0, *dim = m->gyro != HUD_STEER_KEYS; return &m->touch_curve;
+  case TC_CENTER: *lo = 0, *dim = m->gyro == HUD_STEER_WHEEL; return &m->auto_center; /* (the touch wheel turns back by itself) */
+  case TC_ALPHA: return &m->key_alpha;
+  default: return NULL;
+  }
+}
 #define TC_Y0 118.0f
 #define TC_DY 36.0f
 #define TC_X 250.0f
@@ -3946,11 +4022,11 @@ static void touchctl_step(menu_state *m, const menu_in *in) {
   if (m->bind_row < 0 || m->bind_row >= TC_ROWS) m->bind_row = 0;
   int row = m->bind_row;
   if (in->tab >= 0) { /* a value outright */
+    int lo, dim, *bar = tc_bar(m, row, &lo, &dim);
     if (row == TC_STEERING && in->tab < HUD_STEER_MODES) tc_set(m, &m->gyro, in->tab);
-    else if (row == TC_SENS && m->gyro == HUD_STEER_GYRO && in->tab >= 1 && in->tab <= 10) tc_set(m, &m->gyro_sens, in->tab);
+    else if (bar && !dim && in->tab >= 1 && in->tab <= 10) tc_set(m, bar, lo == 0 && in->tab == 1 && *bar == 1 ? 0 : in->tab); /* (the first cell again: off, where off is a value) */
     else if (row == TC_PEDALS) tc_set(m, &m->pedal_slide, in->tab != 0);
     else if (row == TC_TACH) tc_set(m, &m->center_tach, in->tab != 0);
-    else if (row == TC_ALPHA && in->tab >= 1 && in->tab <= 10) tc_set(m, &m->key_alpha, in->tab);
     return;
   }
   if (in->dy) {
@@ -3962,16 +4038,13 @@ static void touchctl_step(menu_state *m, const menu_in *in) {
     if (row == TC_STEERING) {
       int s = m->gyro + in->dx;
       if (s >= 0 && s < HUD_STEER_MODES) tc_set(m, &m->gyro, s);
-    } else if (row == TC_SENS) {
-      int s = m->gyro_sens + in->dx;
-      if (m->gyro == HUD_STEER_GYRO && s >= 1 && s <= 10) tc_set(m, &m->gyro_sens, s);
+    } else if (row == TC_SENS || row == TC_CURVE || row == TC_CENTER || row == TC_ALPHA) {
+      int lo, dim, *bar = tc_bar(m, row, &lo, &dim), s = *bar + in->dx;
+      if (!dim && s >= lo && s <= 10) tc_set(m, bar, s);
     } else if (row == TC_PEDALS) {
       tc_set(m, &m->pedal_slide, in->dx < 0); /* (left is ON) */
     } else if (row == TC_TACH) {
       tc_set(m, &m->center_tach, in->dx < 0);
-    } else if (row == TC_ALPHA) {
-      int s = m->key_alpha + in->dx;
-      if (s >= 1 && s <= 10) tc_set(m, &m->key_alpha, s);
     }
     return;
   }
@@ -4001,10 +4074,7 @@ static void touchctl_pointer(const menu_state *m, menu_in *in) {
       tc_steer_chip(c, &cx, &cw);
       if (x >= cx - 4.0f && x < cx + cw + 4.0f) in->tab = c;
     }
-  } else if (row == TC_SENS) {
-    int i = (int)floorf((x - TC_X) / TC_CELL);
-    if (i >= 0 && i < 10) in->tab = i + 1;
-  } else if (row == TC_ALPHA) {
+  } else if (row == TC_SENS || row == TC_CURVE || row == TC_CENTER || row == TC_ALPHA) {
     int i = (int)floorf((x - TC_X) / TC_CELL);
     if (i >= 0 && i < 10) in->tab = i + 1;
   } else if (row == TC_PEDALS || row == TC_TACH) {
@@ -4020,7 +4090,7 @@ static void draw_touchctl(const menu_state *m, float screen_w, float screen_h) {
   (void)screen_w, (void)screen_h;
   for (int r = 0; r < TC_ROWS; ++r) {
     float y = TC_Y0 + TC_DY * (float)r;
-    int row_on = r == m->bind_row, dim = r == TC_SENS && m->gyro != HUD_STEER_GYRO;
+    int lo = 1, dim = 0, *bar = tc_bar((menu_state *)m, r, &lo, &dim), row_on = r == m->bind_row;
     hud_ui_rect(0, (y - half) * k, 640.0f * k, 2.0f * half * k, 0, 0, 0, r & 1 ? 0.25f : 0.38f);
     if (row_on) {
       hud_ui_rect(2.0f * k, (y - half) * k, 4.0f * k, 2.0f * half * k, 1.0f, 0.42f, 0.05f, 1.0f);
@@ -4036,15 +4106,16 @@ static void draw_touchctl(const menu_state *m, float screen_w, float screen_h) {
         if (lit) hud_ui_rect(x * k, (y + 10.0f) * k, w * k, 2.0f, 1.0f, 0.42f, 0.05f, 1.0f);
         hud_ui_text(TC_STEER[c], (x + 0.5f * w) * k - 0.5f * hud_ui_text_width(TC_STEER[c], TC_PX), y * k - 3.5f * TC_PX, TC_PX, 1, 1, 1, lit ? 1.0f : 0.45f);
       }
-    } else if (r == TC_SENS) {
+    } else if (r == TC_SENS || r == TC_CURVE || r == TC_CENTER) {
       for (int i = 0; i < 10; ++i) {
-        int lit = i < m->gyro_sens;
+        int lit = i < *bar;
         float a = dim ? 0.3f : 1.0f;
         hud_ui_rect((TC_X + TC_CELL * (float)i + 2.0f) * k, (y - 10.0f) * k, (TC_CELL - 4.0f) * k, 20.0f * k, lit ? (i < 4 ? 0.3f : i < 8 ? 0.9f : 1.0f) : 0.0f,
                     lit ? (i < 4 ? 0.85f : i < 8 ? 0.8f : 0.3f) : 0.0f, lit ? 0.3f : 0.0f, lit ? 0.95f * a : 0.4f * a);
       }
-      char t[8];
-      snprintf(t, sizeof t, "%d", m->gyro_sens);
+      char t[12];
+      if (*bar == 0) snprintf(t, sizeof t, "%s", r == TC_CURVE ? "LINEAR" : "OFF");
+      else snprintf(t, sizeof t, "%d", *bar);
       hud_ui_text(t, (TC_X + TC_CELL * 10.0f + 12.0f) * k, y * k - 3.5f * 3.0f, 3.0f, 1, 1, 1, dim ? 0.45f : 1.0f);
     } else if (r == TC_ALPHA) {
       for (int i = 0; i < 10; ++i) {
@@ -4214,14 +4285,14 @@ static void bindings_step(menu_state *m, const menu_in *in) {
     return;
   }
   if (in->dx && bind_is_speed(m->bind_ctx, m->bind_row)) { /* the buttons' steering speed: left and right step it */
-    filter_step(m, BA_COUNT + 3, in->dx, 0);
+    filter_step(m, FV_BTN, in->dx, 0);
     return;
   }
   if (in->ok && bind_is_speed(m->bind_ctx, m->bind_row)) {
-    filter_step(m, BA_COUNT + 3, 1, 1);
+    filter_step(m, FV_BTN, 1, 1);
     return;
   }
-  if (in->dx && m->bind_ctx == BIND_CONTEXTS && m->bind_row > BA_COUNT && m->bind_row < BA_COUNT + 3) { /* a number of the filter: left and right step it by 0.5 */
+  if (in->dx && m->bind_ctx == BIND_CONTEXTS && m->bind_row > BA_COUNT && m->bind_row < BA_COUNT + 4) { /* a number of the filter: left and right step it by 0.5 */
     filter_step(m, m->bind_row, in->dx, 0);
     return;
   }
@@ -4231,7 +4302,7 @@ static void bindings_step(menu_state *m, const menu_in *in) {
     else bind_page(m, in->dx); /* (past the first or last cell, or on the defaults row: the list before or after) */
     return;
   }
-  if (in->ok && m->bind_ctx == BIND_CONTEXTS && m->bind_row > BA_COUNT && m->bind_row < BA_COUNT + 3) { /* OK: up by 0.5, round to 0 past 10 */
+  if (in->ok && m->bind_ctx == BIND_CONTEXTS && m->bind_row > BA_COUNT && m->bind_row < BA_COUNT + 4) { /* OK: up by 0.5, round to 0 past 10 */
     filter_step(m, m->bind_row, 1, 1);
     return;
   }
@@ -4397,12 +4468,13 @@ static void draw_bindings(const menu_state *m, int clock, int bars, float screen
         hud_ui_text(fs, (AX_X[0] + 0.5f * AX_W[0]) * k - 0.5f * hud_ui_text_width(fs, 1.9f), (y + 5.0f) * k, 1.9f, 1, 1, 1, 1);
         continue;
       }
-      if (r > BA_COUNT && r < BA_COUNT + 3) { /* the filter's smoothing and countersteer feel: < value > */
-        static const char *const FN[3] = { "SMOOTHING", "COUNTERSTEER FEEL", "BUTTON STEERING SPEED" };
-        int btn = r == BA_COUNT + 3;
-        hud_ui_text(FN[r - BA_COUNT - 1], BIND_X_NAME * k, (y + 5.0f) * k, 2.0f, 1, 1, 1, m->filter_on || btn ? 1.0f : 0.55f);
+      if (r > BA_COUNT && r < BA_COUNT + 4) { /* the filter's smoothing and countersteer feel, and AUTO-CENTER: < value > */
+        static const char *const FN[3] = { "SMOOTHING", "COUNTERSTEER FEEL", "STEERING AUTO-CENTER" };
+        int ac = r == BA_COUNT + 3;
+        hud_ui_text(FN[r - BA_COUNT - 1], BIND_X_NAME * k, (y + 5.0f) * k, 2.0f, 1, 1, 1, m->filter_on || ac ? 1.0f : 0.55f);
         char vt[24];
-        if (btn) snprintf(vt, sizeof vt, "< %d >", m->btn_steer);
+        if (ac && m->auto_center) snprintf(vt, sizeof vt, "< %d >", m->auto_center);
+        else if (ac) snprintf(vt, sizeof vt, "< OFF >");
         else snprintf(vt, sizeof vt, "< %.1f >", (float)*filter_value((menu_state *)m, r) * 0.5f);
         hud_ui_rect(AX_X[0] * k, (y + 1.0f) * k, AX_W[0] * k, (BIND_ROW_DY - 4.0f) * k, row_on ? 0.35f : 0.0f, row_on ? 0.15f : 0.0f, 0.0f, row_on ? 0.85f : 0.4f);
         if (row_on) hud_ui_rect(AX_X[0] * k, (y + 1.0f) * k, AX_W[0] * k, 2.0f, 1.0f, 0.42f, 0.05f, 1.0f);
@@ -4887,6 +4959,7 @@ static void own_clear(menu_state *m, int mk, int sl) {
   memset(m->ten_car[mk][sl], 0, sizeof m->ten_car[mk][sl]);
   m->class_car[mk][sl] = 0;
   m->vs_stars_car[mk][sl] = m->vs_count_car[mk][sl] = 0;
+  m->cool_wild_car[mk][sl] = m->smooth_rough_car[mk][sl] = 3;
   m->st_bonus_car[mk][sl] = 0;
   m->meter_car[mk][sl] = m->sound_car[mk][sl] = 0;
   m->card_plays[mk][sl] = 0, m->ccolor[mk][sl] = 0;
@@ -8019,13 +8092,18 @@ static long milage_moved(const menu_state *m, int t) {
   return t - MILAGE_COUNT_AT >= d ? m->milage_this : m->milage_this * (t - MILAGE_COUNT_AT) / d;
 }
 
-/* nsMenuCheck::checkAura: no aura up to 5000 km, then the level by the card's mileage (10000, 30000, 100000, 500000 km); the colour is by two bytes of the
- * arcade's card (a byte * 1/3 - 1 against 0: both under is purple, which a card with the bytes at 0 gets: the port keeps none, so purple) */
+/* nsMenuCheck::checkAura (0x8633c3c): no aura up to 5000 km, then the level by the card's mileage (10000, 30000, 100000, 500000 km); the colour by the card's
+ * cool_wild and smooth_rough (each byte * 1/3 - 1 against 0, so 3 and over: cool, smooth): green both, purple wild and smooth, red wild and rough, blue cool
+ * and rough. A new card's are 3 and 3: green (issue 180) */
 static void menu_aura_of(const menu_state *m, menu_car *c) {
   long km = -1;
-  int color = 1;
+  int k = m->screen == MENU_MILAGE ? m->milage_card : m->own_sel, color = 0;
   if (m->screen == MENU_MILAGE) km = m->milage_total0 + m->milage_this;
   else if (m->own_sel >= 0 && m->own_sel < m->n_own) km = (long)(m->own[m->own_sel].odo / 1000.0);
+  if (k >= 0 && k < m->n_own) {
+    const int mk = m->own[k].maker, sl = menu_own_slot(&m->own[k]), cool = m->cool_wild_car[mk][sl] >= 3, smooth = m->smooth_rough_car[mk][sl] >= 3;
+    color = cool ? (smooth ? 0 : 3) : (smooth ? 1 : 2);
+  }
   const char *e = getenv("MT3DX_AURA"); /* test: "<colour 0..3> <km>" */
   if (e) color = atoi(e) & 3, km = strchr(e, ' ') ? atol(strchr(e, ' ') + 1) : 600000;
   if (km <= 4999) return;
@@ -8991,6 +9069,7 @@ void menu_init(menu_state *m) {
   m->zones = 1;
   menu_garage_reset(m);
   m->gyro = 0, m->gyro_sens = 5, m->over_on = 1, m->milage_on = 1, m->black_lv = 0, m->net_ping = 1, m->net_log = 1, m->host_fixed = 0, m->host_room = -1, m->out_scale = 0, m->sharp_on = 0, m->ao_on = 0, m->bm_on = 1, m->readout_on = 0, m->fps_on = 0, m->phys_on = 0, m->filter_on = 1, m->filter_smooth = 10, m->filter_counter = 5, m->btn_steer = 10;
+  m->touch_speed = 10, m->touch_curve = 0, m->auto_center = 0;
   for (int g = 0; g < HUD_KEY_GROUPS; ++g) m->key_k[g] = 100, m->key_dx[g] = m->key_dy[g] = 0;
   for (int e = 0; e < 7; ++e) m->el_k[e] = 100, m->el_dx[e] = m->el_dy[e] = 0;
   m->poem = -1;
@@ -8999,6 +9078,8 @@ void menu_init(menu_state *m) {
   m->vol[4] = m->vol[5] = 5; /* (engine and turbo balance: 5 = the arcade's, 100%) */
   m->vol[6] = 3; /* (the traffic a little under the arcade's: its cars' engines, high and close, stood out) */
   m->vol[7] = 5; /* (the tyres' and brakes' squeal: the arcade's) */
+  m->menu_vol = 10;
+  m->refuse_on = 1;
   m->ten_beep = 1;
   m->rum[0] = 8, m->rum[1] = 10, m->rum[2] = 10, m->rum[3] = 5, m->cam_shake = 10, m->smooth_on = 1, m->timer_on = 1, m->vs.timer_on = 1, m->vs.traffic_on = 1, m->vs.density = CAR_DENSITY_ARCADE, m->rev_tone_on = 1, m->orvis_on = 1, m->dyn_res = 1, m->trail_on = 1, m->key_alpha = 10;
   m->fog_lv = MENU_FOG_ARCADE, m->blur_pct = 10, m->roof_fov = m->chase_fov = 0, m->glow_on = 1; /* (FOG, SPEED BLUR, the cameras' FOV: the arcade's) */
@@ -9056,6 +9137,7 @@ void menu_garage_reset(menu_state *m) {
   memset(m->vs_wins_car, 0, sizeof m->vs_wins_car);
   memset(m->vs_stars_car, 0, sizeof m->vs_stars_car);
   memset(m->vs_count_car, 0, sizeof m->vs_count_car);
+  memset(m->cool_wild_car, 3, sizeof m->cool_wild_car), memset(m->smooth_rough_car, 3, sizeof m->smooth_rough_car); /* (a new card's: green) */
   memset(m->st_bonus_car, 0, sizeof m->st_bonus_car);
   memset(m->meter_car, 0, sizeof m->meter_car);
   memset(m->sound_car, 0, sizeof m->sound_car);
@@ -9123,7 +9205,11 @@ void menu_action(menu_state *m, int act) {
     pause_action(&m->pause, act);
     return;
   }
-  if (in_attract(m)) { /* any press is START (not while it boots: step) */
+  if (in_attract(m)) { /* any press is START (not while it boots: step); VIEW on the ranking shows the next course's */
+    if (act == MENU_ACT_VIEW && m->screen == MENU_RANKING && !menu_booting(m)) {
+      m->act_view = 1;
+      return;
+    }
     m->tap = 1;
     return;
   }
@@ -10908,6 +10994,31 @@ int menu_vs_stars(menu_state *m, int place, int n) {
   return d;
 }
 
+/* clRaceThread::finiJoin's (0x8909778) card update after a versus race: each byte moved by the race's value r (0 wild / rough, 3, 6 cool / smooth) as the arcade's
+ * float sums do, clamp(trunc(((b/3 - 1) + (r/3 - 1)/3 + 1) * 3), 0, 6): a clean race +1, an average one nothing, a bad one -1 (from 3: -2, 1.9999999 cut) */
+static signed char style_step(signed char b, int r) {
+  /* (one rounding a step, as the arcade's SSE: each step stored, so no compiler fuses a multiply and an add into one, which takes 3 after a bad race to 2) */
+  const float third = 1.0f / 3.0f;
+  volatile float x = (float)b * third;
+  x = x - 1.0f;
+  volatile float y = (float)r * third;
+  y = y - 1.0f;
+  y = y * third;
+  volatile float v = x + y;
+  v = v + 1.0f;
+  v = v * 3.0f;
+  const int n = (int)v;
+  return (signed char)(n < 0 ? 0 : n > 6 ? 6 : n);
+}
+void menu_vs_style(menu_state *m, int cool_wild, int smooth_rough) {
+  const int mk = m->maker, sl = menu_slot(m);
+  const int cw = m->cool_wild_car[mk][sl], sr = m->smooth_rough_car[mk][sl];
+  m->cool_wild_car[mk][sl] = style_step(m->cool_wild_car[mk][sl], cool_wild);
+  m->smooth_rough_car[mk][sl] = style_step(m->smooth_rough_car[mk][sl], smooth_rough);
+  m->garage_changed = 1;
+  fprintf(stderr, "versus: aura bytes cool/wild %d -> %d, smooth/rough %d -> %d\n", cw, m->cool_wild_car[mk][sl], sr, m->smooth_rough_car[mk][sl]);
+}
+
 void menu_vs_star_open(menu_state *m) {
   go(m, MENU_VS_STAR);
   m->star_t = 0;
@@ -12032,6 +12143,8 @@ static void vs_move(menu_state *m, const menu_in *in) {
  * kept (app.c vs_menu keeps it open while vs.away), this player NOT READY until it is back */
 static void vs_away_enter(menu_state *m, int kind) {
   m->vs.away = kind;
+  m->vs.away_car[0] = (signed char)m->maker, m->vs.away_car[1] = (signed char)m->car;
+  m->vs.away_car[2] = (signed char)(m->own_sel >= 0 && m->own_sel < m->n_own ? m->own[m->own_sel].dup : 0);
   m->vs.ready = 0;
   m->vs.focus = 0;
   fprintf(stderr, "versus: %s from the lobby\n", kind == 1 ? "CHANGE CAR" : "CUSTOMIZE CAR");
@@ -12043,6 +12156,11 @@ static void vs_away_enter(menu_state *m, int kind) {
 static void vs_away_return(menu_state *m) {
   const int kind = m->vs.away;
   m->vs.away = 0;
+  if (m->own_sel < 0 || m->own_sel >= m->n_own) { /* (a new car registered from CHANGE CAR and taken out again: the car it left with) */
+    const int k = menu_own_find(m, m->vs.away_car[0], m->vs.away_car[1], m->vs.away_car[2]);
+    if (k >= 0) menu_own_load(m, k), m->own_view = k, m->tune_locked = 1, m->new_card = 0;
+  }
+  m->keep_ask = 0;
   m->carmenu = 0, m->trans_edit = 0, m->dress_free = 0;
   m->sel_menu = SELMENU_VS;
   go(m, MENU_VS);
@@ -14184,7 +14302,7 @@ static int menu_pointer(const menu_state *m, menu_in *in) {
       else if (x >= cx + cw * 2.0f / 3.0f && x < cx + cw) in->dx = 1;
       return 1;
     }
-    if (m->bind_ctx == BIND_CONTEXTS && row > BA_COUNT && row < BA_COUNT + 3) { /* a number of the filter: the left third of its cell steps it down, the right third up */
+    if (m->bind_ctx == BIND_CONTEXTS && row > BA_COUNT && row < BA_COUNT + 4) { /* a number of the filter: the left third of its cell steps it down, the right third up */
       in->select = row * BIND_SLOTS;
       if (x >= AX_X[0] && x < AX_X[0] + AX_W[0] / 3.0f) in->dx = -1;
       else if (x >= AX_X[0] + AX_W[0] * 2.0f / 3.0f && x < AX_X[0] + AX_W[0]) in->dx = 1;
@@ -15004,6 +15122,10 @@ static void step(menu_state *m) {
     viewer_step(m, &in);
     return;
   }
+  if (m->screen == MENU_RANKVIEW) {
+    rankview_step(m, &in);
+    return;
+  }
   if (in_attract(m) && (tap || key) && menu_booting(m) && m->t >= 10) { /* the boot (the maker logos, the prologue): a press or a click skips it, to the title */
     m->demo = 0;
     go(m, MENU_TITLE);
@@ -15011,6 +15133,13 @@ static void step(menu_state *m) {
     return;
   }
   if (in_attract(m)) {
+    if (view && m->screen == MENU_RANKING && !menu_booting(m) && m->t < RANKING_LEN) { /* the next course's ranking, its time on screen from the start */
+      m->demo++;
+      m->t = m->rank_view_t0 = FADE; /* (the plates slide in again) */
+      snd_menu(SND_CURSOR);
+      if (getenv("MT3DX_LOG")) fprintf(stderr, "ranking: VIEW, course id %d\n", course_for(m, m->demo));
+      return;
+    }
     if ((tap || key) && !menu_booting(m)) {
       menu_start(m);
       return;
@@ -15018,6 +15147,7 @@ static void step(menu_state *m) {
     if (m->screen == MENU_TITLE && m->t >= TITLE_LEN + FADE) {
       if (getenv("MT3DX_RANK_DEMO")) m->demo = atoi(getenv("MT3DX_RANK_DEMO")); /* (test: this round's course, ORDER_TO_COURSE's place) */
       go(m, MENU_RANKING);
+      m->rank_view_t0 = 0;
       const int id = course_for(m, m->demo), slot = rank_slot_of_id(id);
       const menu_rank_row *rows;
       const int nrows = slot >= 0 ? menu_rank_view(m, slot, &rows) : 0;
@@ -15174,17 +15304,13 @@ static void step(menu_state *m) {
       snd_menu(SND_CANCEL);
       if (m->vw.pick) {
         viewer_pick_back(m); /* (the car viewer's chooser: back to it, or EXTRAS) */
-      } else if (m->vs.away) {
-        vs_away_return(m); /* (the lobby's CHANGE CAR: back to the lobby, the car as it was) */
       } else if (m->keep_ask) {
         card_enter(m, MENU_SETTING);
+      } else if (m->vs.away) {
+        vs_away_return(m); /* (the lobby's CHANGE CAR: back to the lobby, the car as it was) */
       } else {
         main_menu_enter(m);
       }
-      return;
-    }
-    if (m->vs.away && !m->keep_ask && !m->deciding && in.ok && m->grid_sel == 0) { /* (from the lobby: no new car) */
-      snd_menu(SND_CANCEL);
       return;
     }
     if (!m->keep_ask && option && !m->deciding && !m->vs.away && !m->vw.pick) { /* the gear: the settings, back to the car select */
@@ -15427,6 +15553,12 @@ static void step(menu_state *m) {
     m->sel = m->ten_face_lv = m->ten_level < m->ten_levels ? m->ten_level : m->sel;
     return;
   }
+  if (back && m->screen == MENU_BGM && m->game == MENU_GAME_STORY && m->from < 0 && !m->slide && !m->vs.day) {
+    snd_menu(SND_CANCEL); /* (a story chapter's: back to its rival select) */
+    m->story_day = 0;
+    st_rival_enter(m);
+    return;
+  }
   if (back && m->screen == MENU_BGM && m->game == MENU_GAME_GHOST && m->from < 0 && !m->slide && !m->vs.day) {
     snd_menu(SND_CANCEL); /* (a ghost battle's: back to the rival's data) */
     gb_go(m, GB_DECIDE, 0);
@@ -15652,6 +15784,11 @@ static void step(menu_state *m) {
     m->vs.held = 0;
     return;
   }
+  if (m->screen == MENU_COURSE && in.dy > 0 && !in.ok) { /* DOWN: the chosen course's ranking (the arrow under its card) */
+    snd_menu(SND_SELECT);
+    rankview_enter(m);
+    return;
+  }
   if (!in.dx && !in.ok) return;
   int d = in.dx;
   if (in.ok) {
@@ -15726,7 +15863,9 @@ int menu_update(menu_state *m, float dt) {
       } else if (m->screen == MENU_HAVE && m->keep_ask) {
         /* the new car kept (its card already saved), or taken out and the car select again */
         m->keep_ask = 0;
-        if (m->have_sel == 0) {
+        if (m->have_sel == 0 && m->vs.away) {
+          vs_away_return(m); /* (registered from the lobby's CHANGE CAR, issue 172: the new car in hand, back to the lobby) */
+        } else if (m->have_sel == 0) {
           m->card_back = MENU_HAVE; /* (the car is in the save now: back from the mode select shows its card, then the car select) */
           mode_menu_enter(m, 0);
         } else {
@@ -15769,6 +15908,7 @@ int menu_update(menu_state *m, float dt) {
         m->card_color_was = -1;
         /* (a new card's setting came first: whether to keep it, then on) */
         if (m->card_back == MENU_SETTING) keep_enter(m);
+        else if (m->vs.away) vs_away_return(m); /* (a new car registered from the lobby's CHANGE CAR, issue 172: in hand, back to the lobby) */
         else mode_menu_enter(m, 0); /* (a car of the save: its setting is the pre-race check's) */
       } else if (m->screen == MENU_MAKER) {
         int hid = m->hidden_go || m->sel >= CARDB_MAKERS; /* (the key, or the button on the row) */
@@ -15910,9 +16050,16 @@ int menu_update(menu_state *m, float dt) {
         if (getenv("MT3DX_STORY_N")) m->story_n = atoi(getenv("MT3DX_STORY_N")); /* (a test: this episode (0 the first), whatever was chosen) */
         m->story_pick = st_index(st_loop(m), m->story_n);
         if (m->story_pick > 111) m->story_pick = 111;
-        tune_confirm_enter(m, MENU_ST_RIVAL);
+        /* the time zone and BGM select, on the chapter's own time and song (issue: chosen as the time attack's; the arcade gives each
+         * chapter a fixed one), then the pre-race check */
         m->song = 1 + rand() % (bgm_lines(m) - 2);
         menu_story_song(m, 0);
+        m->story_song0 = m->song, m->story_day = 0;
+        go(m, MENU_BGM);
+        m->zone = m->zones > 1 && m->story_pick >= 0 && m->story_pick < 112 ? STORYNIGHT[m->story_pick] : 0;
+        m->sel = m->song > 0 && m->song < bgm_lines(m) - 1 ? m->song : 0;
+        m->slide = m->card_t = 0;
+        m->bars = 1;
       } else if (m->screen == MENU_ST_TUNE) {
         /* the part going on (seqStTuneEff) */
         int power = m->tune.choice, p0 = m->st_power[m->maker][menu_slot(m)];
@@ -15967,6 +16114,7 @@ int menu_update(menu_state *m, float dt) {
         m->tg.maker = WM_MAKER[m->sel];
         tg_wheel_open_at(m, m->tg.maker);
       } else if (m->screen == MENU_BGM) {
+        if (m->game == MENU_GAME_STORY) m->story_day = 1 + (m->song != m->story_song0); /* (the chosen zone kept; a song of the player's own kept for a second race too) */
         tune_confirm_enter(m, MENU_BGM);
       } else if (m->screen == MENU_PRE && m->game == MENU_GAME_GHOST) {
         gb_match_open(m);
@@ -16008,6 +16156,19 @@ static void draw_course_strip(const menu_state *m, int f, float fade) {
     anm_draw_ex(ID.course, f, fade, dx, 0, sw, ns);
   }
   anm_window(0, -1);
+}
+
+#define RANK_ARROW_DY 14.0f
+/* the course select's down arrow under the chosen card (DOWN: its ranking), bobbing as the lists' arrows */
+static void draw_rank_arrow(const menu_state *m, int f, float fade, float screen_w, float screen_h) {
+  const int off = strip_off(m), slot = m->sel - off;
+  float r[4];
+  if (slot < 0 || slot > 11 || !anm_sprite_rect(ID.course, f, anm_sprite(SLOT_PHOTO[slot]), r)) return;
+  const float dx = course_dx(m) + 88.0f * (float)off, k = 1.6f, s = 12.0f;
+  const float cx = 0.5f * (r[0] + r[2]) + dx, y = r[3] + RANK_ARROW_DY + 2.5f * fabsf(sinf((float)m->t * 0.1f));
+  hud_ui_begin(screen_w, screen_h);
+  hud_ui_tri((cx - s) * k, (y - 0.5f * s) * k, (cx + s) * k, (y - 0.5f * s) * k, cx * k, (y + 0.5f * s) * k, 1.0f, 0.55f, 0.15f, fade);
+  hud_ui_end();
 }
 
 /* frame of the layout animation for the current state */
@@ -16292,6 +16453,10 @@ static void menu_draw_screen(const menu_state *m, float screen_w, float screen_h
     draw_portinfo(m, clock, bars, screen_w, screen_h);
     hud_draw_menu_keys(screen_w, screen_h, m->key_held, 0, 1);
     anm_fill(0, 0, 0, 1.0f - fade);
+    return;
+  }
+  if (m->screen == MENU_RANKVIEW) {
+    draw_rankview(m, screen_w, screen_h);
     return;
   }
   if (m->screen == MENU_VIEWER) {
@@ -16606,6 +16771,7 @@ static void menu_draw_screen(const menu_state *m, float screen_w, float screen_h
   draw_bottom(bars, fade);
   if (!m->deciding) hud_draw_menu_keys(screen_w, screen_h, m->key_held, 1, 1);
   if (!m->deciding && m->screen == MENU_COURSE && m->from < 0) draw_traffic(m, screen_w, screen_h);
+  if (!m->deciding && m->screen == MENU_COURSE && m->from < 0) draw_rank_arrow(m, f, fade, screen_w, screen_h);
   if (m->screen == MENU_COURSE && MENU_SRV_TA(m) && !MENU_GATED(m, MENU_OFF_TA) && m->srv.sel >= 0 && m->srv.sel < m->srv.n && m->srv.list[m->srv.sel].url[0]) {
     hud_ui_begin(screen_w, screen_h); /* (time attack's records go to that server: under the top bar's title, as Ghost Versus Battle's) */
     draw_connected(m);
