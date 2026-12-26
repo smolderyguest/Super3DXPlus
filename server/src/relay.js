@@ -171,8 +171,10 @@ export async function punchHost(req, env, card) {
   const s = await live(env);
   if (s.punch_on !== "1") return json({ ok: false, off: true, next: 60 });
   const t = now();
-  const other = await env.DB.prepare("SELECT card FROM punch_hosts WHERE code = ?1 AND seen >= ?2").bind(c, t - HOST_FRESH).first();
-  if (other && other.card !== card.id) fail(409, "another game has that code");
+  const other = await env.DB.prepare("SELECT card, pub FROM punch_hosts WHERE code = ?1 AND seen >= ?2").bind(c, t - HOST_FRESH).first();
+  // (the code is the host's public address and port: a different card asking from the same public address is the same machine, its player
+  // on another car or hosting again after a close or a crash, and takes the code over instead of waiting for the old entry to run out)
+  if (other && other.card !== card.id && !(other.pub && other.pub === fromIp(req))) fail(409, "another game has that code");
   await env.DB.prepare(
     "INSERT INTO punch_hosts (code, card, ip, port, seen, pub, lan) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) ON CONFLICT (code) DO UPDATE SET card = ?2, ip = ?3, port = ?4, seen = ?5, pub = ?6, lan = ?7",
   )
