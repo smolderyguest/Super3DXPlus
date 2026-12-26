@@ -502,16 +502,20 @@ function starterRow(opp, area) {
 // GET /api/top: the crowns, an area each (null: the arcade's first holder still has it)
 async function top(env, build) {
   await crownDecayColumn(env);
-  const { results } = await env.DB.prepare("SELECT * FROM crowns").all();
+  // (the holders' ghosts in the same query: one trip to the database, not one per area)
+  const [{ results }, s] = await Promise.all([
+    env.DB.prepare(
+      "SELECT g.*, w.since AS w_since, w.defences AS w_defences, w.decay AS w_decay FROM crowns w " +
+        "JOIN ghosts g ON g.card = w.card AND g.area = w.area JOIN cards c ON c.id = g.card WHERE c.banned = 0"
+    ).all(),
+    liveSettings(env),
+  ]);
   const crowns = Array(AREAS).fill(null);
-  const s = await liveSettings(env),
-    now = Math.floor(Date.now() / 1000);
-  for (const c of results) {
-    const g = await ghostOf(env, c.card, c.area);
-    if (g) {
-      const hours = crownHours(c, s, now);
-      crowns[c.area] = { ...g, since: crownSince(c, hours, now, build), defences: c.defences, hours };
-    }
+  const now = Math.floor(Date.now() / 1000);
+  for (const r of results) {
+    const c = { area: r.area, card: r.card, since: r.w_since, defences: r.w_defences, decay: r.w_decay };
+    const hours = crownHours(c, s, now);
+    crowns[c.area] = { ...servedRow(r), since: crownSince(c, hours, now, build), defences: c.defences, hours };
   }
   return json({ crowns });
 }
