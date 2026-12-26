@@ -276,8 +276,15 @@ function rampOk(info, area) {
 const GHOST_FIELDS = {
   ramp: [0, 21], route: [0, 255], title: [-1, 32767], cls: [0, 46], maker: [0, 63], car: [0, 63], color: [0, 63],
   ccolor: [0, 255], vinyl: [0, 255], bonnet: [0, 255], wing: [0, 255], aero: [0, 255], mirror: [0, 255], wheel: [0, 255], neon: [0, 255],
-  power: [0, 255], handling: [0, 255], dress: [0, 255], wins: [0, 1e9], odo: [0, 1e9], cool_wild: [0, 255], smooth_rough: [0, 255],
+  power: [0, 24], handling: [0, 24], dress: [0, 255], wins: [0, 1e9], odo: [0, 1e9], cool_wild: [0, 255], smooth_rough: [0, 255],
 };
+const TUNE_MAX = 34; // power + handling: the game's full tune (24 at most each)
+function ghostFields(g) {
+  const info = { name: checkName(g.name).split(",").map(Number) };
+  for (const [k, [lo, hi]] of Object.entries(GHOST_FIELDS)) info[k] = int(g[k] ?? 0, lo, hi, k);
+  if (info.power + info.handling > TUNE_MAX) fail(400, "bad tune");
+  return info;
+}
 
 // POST /api/mine/delete: the player deletes the card's own online runs (its ghosts, its time attack times, the crowns those ghosts held, its
 // challenges). Only the card the token proves: no other card's id is taken.
@@ -318,8 +325,7 @@ async function ghostPut(req, env, card) {
     want = (ms / 1000) * 20;
   if (!samples) fail(400, "not a run");
   if (samples < want * 0.9 - 20 || samples > want * 1.1 + 100) fail(400, "run does not match its time");
-  const info = { name: checkName(g.name).split(",").map(Number) };
-  for (const [k, [lo, hi]] of Object.entries(GHOST_FIELDS)) info[k] = int(g[k] ?? 0, lo, hi, k);
+  const info = ghostFields(g);
   rampOk(info, area);
   const now = Math.floor(Date.now() / 1000);
   await env.RUNS.put(`runs/${card.id}/${area}`, z);
@@ -386,8 +392,7 @@ function ghostLevel(tune) {
 
 // a ghost's fields from the game, checked; the card made known (or brought up to date) with its name and car
 async function takeGhost(env, card, g, now, area) {
-  const info = { name: checkName(g.name).split(",").map(Number) };
-  for (const [k, [lo, hi]] of Object.entries(GHOST_FIELDS)) info[k] = int(g[k] ?? 0, lo, hi, k);
+  const info = ghostFields(g);
   rampOk(info, area);
   await putCard(env, card.id, info.name.join(","), info.maker, info.car, now);
   return info;
@@ -627,8 +632,7 @@ async function taPut(req, env, card) {
   let z = sentRun ? b.subarray(cut + 1) : null;
   const course = int(g.course, 0, COURSES - 1, "course");
   const ms = int(g.ms, 10000, 3600000, "time");
-  const info = { name: checkName(g.name).split(",").map(Number) };
-  for (const [k, [lo, hi]] of Object.entries(GHOST_FIELDS)) info[k] = int(g[k] ?? 0, lo, hi, k);
+  const info = ghostFields(g);
   // the section times (ms each) add up to the time, the top speed is a car's
   const sections = Array.isArray(g.sections) ? g.sections.slice(0, 8).map((v) => int(v, 0, 3600000, "section")) : [];
   if (sections.length && Math.abs(sections.reduce((a, v) => a + v, 0) - ms) > 50 + 10 * sections.length) fail(400, "sections do not add up");
