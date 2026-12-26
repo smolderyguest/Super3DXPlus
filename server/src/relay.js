@@ -238,10 +238,16 @@ export async function relayGet(req, env, card) {
   const t = now();
   const h = await env.DB.prepare("SELECT 1 FROM punch_hosts WHERE code = ?1 AND seen >= ?2").bind(c, t - HOST_FRESH).first();
   if (!h) fail(404, "no such game");
-  const mine = await env.DB.prepare("SELECT COUNT(*) AS n FROM relay_log WHERE card = ?1 AND at >= ?2").bind(card.id, t - 86400).first();
-  if (mine.n >= num(s, "relay_card_day")) fail(429, "relay limit for today");
-  const all = await env.DB.prepare("SELECT COUNT(*) AS n FROM relay_log WHERE at >= ?1").bind(t - 3600).first();
-  if (all.n >= num(s, "relay_hour_max")) {
+  // (a session is a card's game: the game asks again on every try at joining, and a player whose router always needs the relay would spend the
+  // day's sessions on one game's tries. Its tries at a game it has had a session for today are free)
+  const mine = await env.DB.prepare(
+    "SELECT COUNT(DISTINCT COALESCE(code, 'r' || rowid)) AS n, MAX(code = ?3) AS again FROM relay_log WHERE card = ?1 AND at >= ?2"
+  )
+    .bind(card.id, t - 86400, c)
+    .first();
+  if (!mine.again && mine.n >= num(s, "relay_card_day")) fail(429, "relay limit for today");
+  const all = await env.DB.prepare("SELECT COUNT(DISTINCT card || ' ' || COALESCE(code, 'r' || rowid)) AS n FROM relay_log WHERE at >= ?1").bind(t - 3600).first();
+  if (!mine.again && all.n >= num(s, "relay_hour_max")) {
     if (num(s, "busy_warned") < t - 3600) {
       await setSetting(env, "busy_warned", t);
       await alert(env, `Relay busy: ${all.n} sessions in the last hour (limit ${s.relay_hour_max}).`);
@@ -278,7 +284,7 @@ export async function relayGet(req, env, card) {
     }
     if (!username) fail(502, "the relay service gave no UDP relay");
   }
-  await env.DB.prepare("INSERT INTO relay_log (card, username, at, expires) VALUES (?1, ?2, ?3, ?4)").bind(card.id, username, t, t + ttl).run();
+  await env.DB.prepare("INSERT INTO relay_log (card, username, at, expires, code) VALUES (?1, ?2, ?3, ?4, ?5)").bind(card.id, username, t, t + ttl, c).run();
   return json({ host, port, username, credential, ttl });
 }
 

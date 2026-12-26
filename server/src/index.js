@@ -780,8 +780,13 @@ function pingGuess(a, b) {
   return Math.round(15 + (km * 1.5 * 2) / 200);
 }
 
-// (a lobby whose host let its room code go, its race begun or its lobby full: src/relay.js punchClose; the lobby's code has dashes, the punch code not)
-const BUSY = "AND NOT EXISTS (SELECT 1 FROM punch_closed p WHERE p.code = REPLACE(UPPER(l.code), '-', '')) ";
+// (a lobby whose host let its room code go, its race begun or its lobby full: src/relay.js punchClose; the lobby's code has dashes, the punch code not.
+// And one whose host has gone quiet, its lobby and its registration both 45 s without a word (relay.js HOST_FRESH; the cron sweeps the registration
+// at 120 s, after the lobby's 90): a game closed or cut off without leaving the list, where a joiner would find no game)
+const BUSY =
+  "AND NOT EXISTS (SELECT 1 FROM punch_closed p WHERE p.code = REPLACE(UPPER(l.code), '-', '')) " +
+  "AND NOT (l.seen < CAST(strftime('%s', 'now') AS INTEGER) - 45 AND EXISTS (SELECT 1 FROM punch_hosts h WHERE h.code = REPLACE(UPPER(l.code), '-', '') " +
+  "AND h.seen < CAST(strftime('%s', 'now') AS INTEGER) - 45)) ";
 
 // GET /api/lobbies?build=: the lobbies of that build (a game of another can't join them), the lowest estimated ping first, full ones last; no codes
 async function lobbyList(req, url, env, s) {

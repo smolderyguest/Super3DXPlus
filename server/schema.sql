@@ -148,12 +148,14 @@ CREATE TABLE IF NOT EXISTS punch_closed (
   code TEXT PRIMARY KEY,
   at INTEGER NOT NULL
 );
--- the relay's sessions given out (their limits; revoked at the cap), 40 days
+-- the relay's sessions given out (their limits; revoked at the cap), 40 days. code: the game's room code (a card's tries at the same game count as
+-- one session; rows from before it have none). A database made before it needs: ALTER TABLE relay_log ADD COLUMN code TEXT;
 CREATE TABLE IF NOT EXISTS relay_log (
   card TEXT NOT NULL,
   username TEXT NOT NULL,
   at INTEGER NOT NULL,
-  expires INTEGER NOT NULL
+  expires INTEGER NOT NULL,
+  code TEXT
 );
 CREATE INDEX IF NOT EXISTS relay_log_at ON relay_log (at);
 CREATE INDEX IF NOT EXISTS relay_log_card ON relay_log (card, at);
