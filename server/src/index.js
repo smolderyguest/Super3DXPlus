@@ -16,6 +16,7 @@ const UPDATE_URL = "https://github.com/smolderyguest/Super3DXPlus/releases/lates
 const API = 1;
 const LEVELS = 9;
 const SAMPLE = 48; // bytes per sample of a run, 20 a second, after its header (src/car.c car_run_ok)
+const RUN_CUT = 5401; // a run's samples when the recorder of the builds to 1.3.3 filled (270 s: 20 a second, and one)
 const RUN_MAX = 4 << 20; // a run's bytes, inflated
 const ZRUN_MAX = 2 << 20; // as sent
 
@@ -620,10 +621,10 @@ async function taPut(req, env, card) {
   if (card.banned) fail(403, "banned");
   const b = await body(req, ZRUN_MAX + 8192);
   let cut = b.indexOf(0);
-  const hasRun = cut >= 0;
-  if (!hasRun) cut = b.length;
+  const sentRun = cut >= 0;
+  if (!sentRun) cut = b.length;
   const g = parseJson(b.subarray(0, cut));
-  const z = hasRun ? b.subarray(cut + 1) : null;
+  let z = sentRun ? b.subarray(cut + 1) : null;
   const course = int(g.course, 0, COURSES - 1, "course");
   const ms = int(g.ms, 10000, 3600000, "time");
   const info = { name: checkName(g.name).split(",").map(Number) };
@@ -637,7 +638,8 @@ async function taPut(req, env, card) {
   if (old && old.ms <= ms) return json({ ok: true, kept: false, best: old.ms, ...(await taPlace(env, card.id, course, info.maker, info.car)) });
   let run_len = 0,
     run_sum = 0;
-  if (hasRun) {
+  let hasRun = sentRun;
+  if (sentRun) {
     run_len = int(g.run_len, 28, RUN_MAX, "run length");
     run_sum = int(g.run_sum, 0, 0xffffffff, "run checksum");
     const run = await inflate(z, RUN_MAX);
@@ -645,7 +647,9 @@ async function taPut(req, env, card) {
     const samples = runSamples(run),
       want = (ms / 1000) * 20;
     if (!samples) fail(400, "not a run");
-    if (samples < want * 0.9 - 20 || samples > want * 1.1 + 100) fail(400, "run does not match its time");
+    // (the builds to 1.3.3 stop recording at 270 s, a full 5401 samples: a longer time keeps without its run, as a time sent with none does)
+    if (samples === RUN_CUT && ms > 270000) (hasRun = false), (z = null), (run_len = run_sum = 0);
+    else if (samples < want * 0.9 - 20 || samples > want * 1.1 + 100) fail(400, "run does not match its time");
   }
   const best = await env.DB.prepare("SELECT MIN(ms) AS ms FROM ta WHERE course = ?1 AND flagged = 0").bind(course).first();
   const flagged = best && best.ms && ms < best.ms * (1 - TA_FLAG) ? 1 : 0;
@@ -776,6 +780,9 @@ function pingGuess(a, b) {
   return Math.round(15 + (km * 1.5 * 2) / 200);
 }
 
+// (a lobby whose host let its room code go, its race begun or its lobby full: src/relay.js punchClose; the lobby's code has dashes, the punch code not)
+const BUSY = "AND NOT EXISTS (SELECT 1 FROM punch_closed p WHERE p.code = REPLACE(UPPER(l.code), '-', '')) ";
+
 // GET /api/lobbies?build=: the lobbies of that build (a game of another can't join them), the lowest estimated ping first, full ones last; no codes
 async function lobbyList(req, url, env, s) {
   const build = Number(url.searchParams.get("build"));
@@ -784,7 +791,7 @@ async function lobbyList(req, url, env, s) {
   const now = Math.floor(Date.now() / 1000);
   const { results } = await env.DB.prepare(
     "SELECT l.id, l.name, c.flagged, l.players, l.max, l.locked, l.lat, l.lon FROM lobbies l JOIN cards c ON c.id = l.card WHERE l.build = ?1 AND l.seen >= ?2 AND c.banned = 0 " +
-      "ORDER BY l.seen DESC LIMIT 500"
+      BUSY + "ORDER BY l.seen DESC LIMIT 500"
   )
     .bind(build, now - LOBBY_TTL)
     .all();
@@ -806,7 +813,7 @@ async function lobbyJoin(url, env, card) {
   if (card.banned) fail(403, "banned");
   const id = url.searchParams.get("id") || "";
   if (!/^[0-9a-f]{16}$/.test(id)) fail(400, "bad id");
-  const r = await env.DB.prepare("SELECT code, players, max FROM lobbies WHERE id = ?1 AND seen >= ?2")
+  const r = await env.DB.prepare("SELECT code, players, max FROM lobbies l WHERE id = ?1 AND seen >= ?2 " + BUSY)
     .bind(id, Math.floor(Date.now() / 1000) - LOBBY_TTL)
     .first();
   if (!r) fail(404, "gone");

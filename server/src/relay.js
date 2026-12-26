@@ -180,6 +180,7 @@ export async function punchHost(req, env, card) {
   )
     .bind(c, card.id, a.ip, a.port, t, fromIp(req), lanAddr(b))
     .run();
+  await env.DB.prepare("DELETE FROM punch_closed WHERE code = ?1").bind(c).run(); // (back in its lobby: listed again)
   return json({ ok: true, next: num(s, "poll_s") || 2 });
 }
 
@@ -197,8 +198,11 @@ export async function punchPoll(req, env, card) {
 
 export async function punchClose(req, env, card) {
   const c = code(await body(req));
-  await env.DB.prepare("DELETE FROM punch_hosts WHERE code = ?1 AND card = ?2").bind(c, card.id).run();
+  const { results } = await env.DB.prepare("DELETE FROM punch_hosts WHERE code = ?1 AND card = ?2 RETURNING code").bind(c, card.id).all();
   await env.DB.prepare("DELETE FROM punch_joins WHERE code = ?1").bind(c).run();
+  // (the game goes on without new players, its race begun or its lobby full: out of the server browser, whose joiners would find no game here, until
+  // it registers again)
+  if (results.length) await env.DB.prepare("INSERT INTO punch_closed (code, at) VALUES (?1, ?2) ON CONFLICT (code) DO UPDATE SET at = ?2").bind(c, now()).run();
   return json({ ok: true });
 }
 
@@ -416,6 +420,7 @@ export async function watch(env) {
   const t = now();
   await env.DB.prepare("DELETE FROM punch_joins WHERE at < ?1").bind(t - JOIN_KEEP).run();
   await env.DB.prepare("DELETE FROM punch_hosts WHERE seen < ?1").bind(t - 120).run();
+  await env.DB.prepare("DELETE FROM punch_closed WHERE at < ?1").bind(t - 3600).run();
   await env.DB.prepare("DELETE FROM relay_log WHERE at < ?1").bind(t - 40 * 86400).run();
   await env.DB.prepare("DELETE FROM alerts WHERE at < ?1").bind(t - 90 * 86400).run();
   const s = await settings(env);
