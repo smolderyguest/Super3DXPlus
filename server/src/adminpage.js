@@ -152,7 +152,7 @@ async function show() {
 }
 
 async function showCrowns() {
-  const { crowns, decay_days } = await api("crowns");
+  const [{ crowns, decay_days }, { removed }] = await Promise.all([api("crowns"), api("removed-crowns")]);
   const by = new Map(crowns.map((c) => [c.area, c]));
   const owner = me.role === "owner";
   // decay: the game's crown ghost weakens with the hours its crown has been held (the arcade's: from 48 h to 288 h), counted from decay_days on
@@ -177,8 +177,30 @@ async function showCrowns() {
             owner ? el("div", { class: "acts" }, decay(24, "+1 day"), decay(120, "+5 days"), c.decay ? decay(-c.decay, "Undo", "Take back the " + c.decay + " hours added to the " + name + " crown?") : null) : null),
           el("td", {}, time(c.ms), el("div", { class: "note" }, c.info ? c.info.power + c.info.handling + " tune, " + when(c.run_at) : "")),
           el("td", {}, el("div", { class: "acts" }, el("button", { on: { click: () => download(c.card.id, a) } }, "Download run"),
-            owner ? el("button", { class: "danger", on: { click: () => act("Remove", "crown-remove", { area: a }, "Take the " + name + " crown from " + (c.card.name || short(c.card.id)) + "? It goes back to the arcade's first holder.") } }, "Remove crown") : null)));
-      })));
+            el("button", { class: "danger", on: { click: () => removeCrown(a, name, c) } }, "Remove crown"))));
+      })),
+    el("h3", {}, "Removed crowns"),
+    el("p", { class: "note" }, "Each removed crown keeps its holder's ghost: download it to race it with MT3DX_GHOST_REVIEW." + (owner ? " Restore gives the crown back as it was; whoever holds it then is moved here in turn." : " Only the owner can give one back.")),
+    removed.length ? el("table", {}, el("tr", {}, ["Removed", "Area", "Holder", "Run", "Reason", ""].map((h) => el("th", {}, h))),
+      removed.map((r) => el("tr", {}, el("td", {}, when(r.at), el("div", { class: "note" }, "by " + r.who)), el("td", {}, AREAS[r.area]), el("td", {}, cardCell(r.card), el("div", { class: "note" }, "held since " + when(r.since) + ", " + r.defences + " defences")),
+        el("td", {}, r.ms ? time(r.ms) : "no ghost", el("div", { class: "note" }, r.info ? r.info.power + r.info.handling + " tune, " + when(r.run_at) : "")),
+        el("td", {}, r.reason),
+        el("td", {}, r.restored ? el("span", { class: "note" }, "given back " + when(r.restored)) : el("div", { class: "acts" },
+          r.ms ? el("button", { on: { click: () => downloadRemoved(r) } }, "Download run") : null,
+          owner && r.card.banned ? el("span", { class: "note" }, "unban the card to restore") : owner ? el("button", { on: { click: () => act("Restore", "crown-restore", { id: r.id }, "Give the " + AREAS[r.area] + " crown back to " + (r.card.name || short(r.card.id)) + "?" + (by.get(r.area) ? " " + (by.get(r.area).card.name || short(by.get(r.area).card.id)) + " holds it now and is moved to the removed crowns." : "")) } }, "Restore") : null))))) : el("p", { class: "note" }, "none"));
+}
+function removeCrown(a, name, c) {
+  const why = prompt("Take the " + name + " crown from " + (c.card.name || short(c.card.id)) + "? It goes back to the arcade's first holder; the ghost is kept and the owner can give it back.\\n\\nReason (required):");
+  if (why === null) return;
+  if (why.trim().length < 3) return alert("Remove: give a reason");
+  act("Remove", "crown-remove", { area: a, reason: why.trim() });
+}
+async function downloadRemoved(r) {
+  try {
+    const b = await (await api("removed-run?id=" + r.id)).blob();
+    const a = el("a", { href: URL.createObjectURL(b), download: "removed-" + r.id + "-" + short(r.card.id) + "-" + r.area + ".s3dxghost" });
+    document.body.append(a); a.click(); a.remove();
+  } catch (e) { alert("Download: " + e.message); }
 }
 
 // time attack: a course's board, a car filter; each time: download, pass (when flagged), report, remove (the owner's)
@@ -356,7 +378,7 @@ async function showMods() {
       main.append(el("div", { class: "key" }, "Key for " + name.value + " (shown only now, send it to them privately): ", el("span", { class: "mono" }, r.key)));
     } catch (e) { out.replaceChildren(el("p", { class: "err" }, e.message)); }
   };
-  return el("div", {}, el("p", { class: "note" }, "Moderators can look at everything here, download runs, pass names and report cards. They cannot remove crowns, delete runs or ban."),
+  return el("div", {}, el("p", { class: "note" }, "Moderators can look at everything here, download runs, pass names, report cards and remove crowns (with a reason; the ghost is kept and only you can give a crown back). They cannot delete runs or ban."),
     el("p", {}, name, " ", el("button", { on: { click: add } }, "Make a moderator")), out,
     el("table", {}, el("tr", {}, ["Name", "Since", ""].map((h) => el("th", {}, h))),
       mods.map((m) => el("tr", {}, el("td", {}, m.name), el("td", {}, when(m.created)),

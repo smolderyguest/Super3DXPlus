@@ -1,8 +1,8 @@
 // The admin page (/admin) and its calls (/admin/api/...).
 // Who may use it: the owner, with the Worker's ADMIN_KEY secret (`npx wrangler secret put ADMIN_KEY`, 24 characters or more), and moderators, each
 // with a key the owner makes on the page (kept as its SHA-256, shown once). Every call sends "Authorization: Admin <key>".
-// A moderator looks and reviews: the crowns, the cards, the names to look at, a run to download; marks a name as fine, reports a card to the owner.
-// Only the owner removes a crown, deletes a card's runs, bans, and makes or removes moderators. Everything done is in the log.
+// A moderator looks and reviews: the crowns, the cards, the names to look at, a run to download; marks a name as fine, reports a card to the owner,
+// removes a crown with a reason (its ghost is kept). Only the owner gives a removed crown back, deletes a card's runs, bans, and makes or removes moderators. Everything done is in the log.
 import { AREAS, Answer, COURSES, crownDecayColumn, crownHours, fail, ghostRow, json, sha256hex, taBoard, taKey } from "./common.js";
 import { CARS } from "./cars.js";
 import { nameText, fold } from "./names.js";
@@ -127,6 +127,32 @@ const cardId = (v) => {
   if (typeof v !== "string" || !HEX64.test(v)) fail(400, "bad card");
   return v;
 };
+
+const whoName = (u) => (u.role === "owner" ? "owner" : u.role === "system" ? "server" : "mod " + u.name).slice(0, 60);
+
+// a crown taken away: kept in crowns_removed with its holder's ghost row and a copy of the run (removed/<id>), so the owner can give it back
+async function removeCrown(env, u, area, reason) {
+  await crownDecayColumn(env);
+  const c = await env.DB.prepare("SELECT * FROM crowns WHERE area = ?1").bind(area).first();
+  if (!c) return null;
+  const g = await env.DB.prepare("SELECT * FROM ghosts WHERE card = ?1 AND area = ?2").bind(c.card, area).first();
+  const r = await env.DB.prepare(
+    "INSERT INTO crowns_removed (area, card, since, defences, decay, ghost, at, who, reason) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9) RETURNING id"
+  )
+    .bind(area, c.card, c.since, c.defences, c.decay || 0, g ? JSON.stringify(g) : null, now(), whoName(u), reason)
+    .first();
+  const o = g && (await env.RUNS.get(`runs/${c.card}/${area}`));
+  if (o) await env.RUNS.put(`removed/${r.id}`, await o.arrayBuffer());
+  await env.DB.prepare("DELETE FROM crowns WHERE area = ?1 AND card = ?2").bind(area, c.card).run();
+  await log(env, u, `removed the crown of ${AREA_NAMES[area] || area} from ${c.card.slice(0, 12)} (kept as #${r.id}): ${reason}`);
+  return r.id;
+}
+const AREA_NAMES = ["C1", "New Belt Line", "Wangan", "Yokohane", "Nagoya", "Osaka", "Hakone", "Fukuoka"];
+function reasonOf(v) {
+  const t = String(v ?? "").replace(/\s+/g, " ").trim().slice(0, 300);
+  if (t.length < 3) fail(400, "give a reason");
+  return t;
+}
 
 // a card as the page shows it
 function cardRow(c) {
@@ -307,14 +333,76 @@ export async function admin(req, env, url, p) {
       return json({ ok: true });
     }
 
-    // ---- the owner's ----
+    // a crown taken away, with a reason (a moderator may): its ghost is kept for the owner to look at and give back
     if (post && call === "crown-remove") {
-      ownerOnly(u);
-      const area = (await input(req)).area;
+      const b = await input(req);
+      const area = b.area;
       if (!Number.isInteger(area) || area < 0 || area >= AREAS) fail(400, "bad area");
-      const c = await env.DB.prepare("SELECT card FROM crowns WHERE area = ?1").bind(area).first();
-      await env.DB.prepare("DELETE FROM crowns WHERE area = ?1").bind(area).run();
-      await log(env, u, `removed the crown of area ${area}${c ? " from " + c.card.slice(0, 12) : ""}`);
+      const id = await removeCrown(env, u, area, reasonOf(b.reason));
+      if (!id) fail(404, "no crown there");
+      return json({ ok: true, id });
+    }
+    // the crowns taken away, the latest first
+    if (get && call === "removed-crowns") {
+      const { results } = await env.DB.prepare(
+        "SELECT r.*, c.name, c.maker, c.car, c.created, c.seen, c.flagged, c.banned FROM crowns_removed r LEFT JOIN cards c ON c.id = r.card ORDER BY r.id DESC LIMIT 100"
+      ).all();
+      return json({
+        removed: results.map((r) => {
+          const g = r.ghost ? JSON.parse(r.ghost) : null;
+          return { id: r.id, area: r.area, since: r.since, defences: r.defences, at: r.at, who: r.who, reason: r.reason, restored: r.restored,
+            card: cardRow({ ...r, id: r.card, name: r.name || "" }), ms: g ? g.ms : null, run_at: g ? g.at : null, info: g ? JSON.parse(g.info) : null };
+        }),
+      });
+    }
+    // a removed crown's run, as "run" gives a holder's
+    if (get && call === "removed-run") {
+      const id = Number(url.searchParams.get("id"));
+      const r = Number.isInteger(id) && (await env.DB.prepare("SELECT * FROM crowns_removed WHERE id = ?1").bind(id).first());
+      const o = r && r.ghost && (await env.RUNS.get(`removed/${id}`));
+      if (!o) fail(404, "no run");
+      const head = new TextEncoder().encode(JSON.stringify(ghostRow(JSON.parse(r.ghost))));
+      const z = new Uint8Array(await o.arrayBuffer());
+      const out = new Uint8Array(head.length + 1 + z.length);
+      out.set(head, 0), out.set(z, head.length + 1);
+      await log(env, u, `downloaded the run of removed crown #${id}`);
+      return new Response(out, {
+        headers: { "content-type": "application/octet-stream", "content-disposition": `attachment; filename="removed-${id}-${r.card.slice(0, 12)}-${r.area}.s3dxghost"`, ...SECURITY },
+      });
+    }
+
+    // ---- the owner's ----
+    // a removed crown given back: its holder, held since and defences as they were; a holder there now is removed in its turn (kept, so it can be
+    // given back too). The holder's ghost in the area comes back if it has none now (a newer one stays: a holder's ghost is always its latest)
+    if (post && call === "crown-restore") {
+      ownerOnly(u);
+      const id = (await input(req)).id;
+      const r = Number.isInteger(id) && (await env.DB.prepare("SELECT * FROM crowns_removed WHERE id = ?1").bind(id).first());
+      if (!r) fail(404, "no such removed crown");
+      if (r.restored) fail(409, "already given back");
+      const c = await env.DB.prepare("SELECT banned FROM cards WHERE id = ?1").bind(r.card).first();
+      if (!c) fail(404, "the card is gone");
+      if (c.banned) fail(409, "the card is banned: unban it first");
+      await crownDecayColumn(env);
+      const now_c = await env.DB.prepare("SELECT card FROM crowns WHERE area = ?1").bind(r.area).first();
+      if (now_c && now_c.card !== r.card) await removeCrown(env, u, r.area, `replaced: removed crown #${id} given back to ${r.card.slice(0, 12)}`);
+      const has = await env.DB.prepare("SELECT 1 FROM ghosts WHERE card = ?1 AND area = ?2").bind(r.card, r.area).first();
+      if (!has) {
+        const g = r.ghost && JSON.parse(r.ghost);
+        const o = g && (await env.RUNS.get(`removed/${id}`));
+        if (!o) fail(409, "its ghost is not kept: it cannot hold the crown");
+        await env.RUNS.put(`runs/${r.card}/${r.area}`, await o.arrayBuffer());
+        await env.DB.prepare("INSERT INTO ghosts (card, area, level, info, run_len, run_sum, zlen, ms, at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)")
+          .bind(r.card, r.area, g.level, g.info, g.run_len, g.run_sum, g.zlen, g.ms, g.at)
+          .run();
+      }
+      await env.DB.batch([
+        env.DB.prepare(
+          "INSERT INTO crowns (area, card, since, defences, decay) VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT (area) DO UPDATE SET card = ?2, since = ?3, defences = ?4, decay = ?5"
+        ).bind(r.area, r.card, r.since, r.defences, r.decay || 0),
+        env.DB.prepare("UPDATE crowns_removed SET restored = ?2 WHERE id = ?1").bind(id, now()),
+      ]);
+      await log(env, u, `gave back the crown of ${AREA_NAMES[r.area] || r.area} to ${r.card.slice(0, 12)} (removed crown #${id})`);
       return json({ ok: true });
     }
     // hours added to (or taken from) a crown's count: its ghost weakens as if held that much longer
@@ -350,6 +438,7 @@ export async function admin(req, env, url, p) {
     if (post && call === "delete-runs") {
       ownerOnly(u);
       const id = cardId((await input(req)).card);
+      for (const w of (await env.DB.prepare("SELECT area FROM crowns WHERE card = ?1").bind(id).all()).results) await removeCrown(env, u, w.area, "its runs deleted");
       const { results } = await env.DB.prepare("SELECT area FROM ghosts WHERE card = ?1").bind(id).all();
       for (const r of results) await env.RUNS.delete(`runs/${id}/${r.area}`);
       const ta = (await env.DB.prepare("SELECT course, maker, car FROM ta WHERE card = ?1").bind(id).all()).results;
@@ -368,7 +457,7 @@ export async function admin(req, env, url, p) {
       const b = await input(req);
       const id = cardId(b.card);
       await env.DB.prepare("UPDATE cards SET banned = ?2 WHERE id = ?1").bind(id, b.ban ? 1 : 0).run();
-      if (b.ban) await env.DB.prepare("DELETE FROM crowns WHERE card = ?1").bind(id).run(); // (a banned card's crowns go back to their first holders)
+      if (b.ban) for (const w of (await env.DB.prepare("SELECT area FROM crowns WHERE card = ?1").bind(id).all()).results) await removeCrown(env, u, w.area, "card banned"); // (a banned card's crowns go back to their first holders)
       await log(env, u, `${b.ban ? "banned" : "unbanned"} ${id.slice(0, 12)}`);
       return json({ ok: true });
     }

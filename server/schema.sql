@@ -62,6 +62,21 @@ CREATE TABLE IF NOT EXISTS crowns (
   decay INTEGER NOT NULL DEFAULT 0 -- hours the owner added (the admin page's Decay): the crown ghost weakens as if held that much longer
 );
 -- (a database made before decay: ALTER TABLE crowns ADD COLUMN decay INTEGER NOT NULL DEFAULT 0;)
+-- crowns taken away (the admin page's Remove crown, a ban, Delete runs): who held it, the holder's ghost row then (JSON; its run is kept in
+-- R2 at removed/<id>), who took it and why; restored: when the owner gave it back
+CREATE TABLE IF NOT EXISTS crowns_removed (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  area INTEGER NOT NULL,
+  card TEXT NOT NULL,
+  since INTEGER NOT NULL,
+  defences INTEGER NOT NULL,
+  decay INTEGER NOT NULL DEFAULT 0,
+  ghost TEXT,
+  at INTEGER NOT NULL,
+  who TEXT NOT NULL,
+  reason TEXT NOT NULL,
+  restored INTEGER
+);
 -- the players a card found by name
 CREATE TABLE IF NOT EXISTS found (
   card TEXT NOT NULL,
