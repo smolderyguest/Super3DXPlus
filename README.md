@@ -2,7 +2,7 @@
 
 Play *Wangan Midnight Maximum Tune 3DX+* natively on PC, Android, macOS and Raspberry Pi, with controllers, wheels and touch controls. It has online functionality, built-in garage and save data, unlocked framerates, and more.
 
-You build it yourself from **your own copy of the game** (Japan or Export) in one step. The original game data is **not** included.
+You build it yourself from **your own copy of the game** (Japan or Export) in just a few steps. The original game data is **not** included.
 
 [Discord](https://discord.com/invite/khk4RWWpEj) · [Showcase video](https://www.youtube.com/watch?v=WwAjkctDoF4) · [Changelog](CHANGELOG.md)
 
