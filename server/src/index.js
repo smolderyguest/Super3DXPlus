@@ -230,7 +230,19 @@ function plausible(odo, spd, n, step) {
     if (d > 0) ahead += d;
     if (Math.abs(d / dt - spd[i]) > OFF_ROAD) off++;
   }
+  if (spd[0] < 32200 || spd[0] > 34500) return false;
+  if (pull(spd, n, dt, 38900, 61100) > 11300 || pull(spd, n, dt, 50000, 72200) > 8800) return false;
   return ahead / (n * dt) <= AVG_MAX && off <= n * 0.05;
+}
+function pull(spd, n, dt, lo, hi) {
+  const a = [];
+  for (let i = 1; i < n; i++) {
+    const g = (spd[i] - spd[i - 1]) / dt;
+    if (g > 0 && spd[i - 1] >= lo && spd[i - 1] < hi) a.push(g);
+  }
+  if (a.length < 10) return 0;
+  a.sort((x, y) => x - y);
+  return a[a.length >> 1];
 }
 
 // the samples, as the game checks them before its replay (src/car.c samples_ok): bytes each the sum of those before it, byte j of sample i at
